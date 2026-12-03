@@ -44,12 +44,12 @@ export async function identityRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
   // Onboarding — existing Alternative Bank account holders (SWR §1)
   //  1. Account number, the applicant's name and role in the company.
-  //  2. Account validated on the CBA; a 6-digit OTP goes to the phone AND e-mail registered on the CBA.
+  //  2. Account validated on the CBA; applicant confirms a bank-registered phone OR e-mail for a six-digit OTP.
   //  3. After the OTP, the account name is shown and the user creates a password; the username is the
   //     company e-mail registered on the CBA (never typed by the user).
   //  4. Terms & data privacy accepted; a welcome e-mail with a verification link is sent.
   // ---------------------------------------------------------------------------
-  const GENERIC_START = 'If the account can be verified, a verification code has been sent to the phone number and e-mail address registered with the Bank.';
+  const GENERIC_START = 'If the account and contact details can be verified, a verification code has been issued to the selected bank-registered contact.';
 
   type OnboardingChannel = 'SMS' | 'EMAIL';
   const verifiedDestination = (cba: any, channel: OnboardingChannel) => channel === 'SMS' ? cba.registeredPhone : cba.registeredEmail;
