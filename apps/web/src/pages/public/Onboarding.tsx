@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/Shells';
-import { Alert, Button, Check, Drawer, ErrorAlert, Field, KV, TextInput, fieldError, useAction } from '../../components/ui';
+import { Alert, Button, Check, Drawer, ErrorAlert, Field, KV, SelectInput, TextInput, fieldError, useAction } from '../../components/ui';
 import { api } from '../../lib/api';
 import { date } from '../../lib/format';
 import { useAuth } from '../../lib/auth';
@@ -37,8 +37,8 @@ export default function Onboarding() {
   const nav = useNavigate();
   const { refresh } = useAuth();
   const [stage, setStage] = useState<Stage>('ACCOUNT');
-  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '' });
-  const [sentTo, setSentTo] = useState<{ phone: string; email: string | null } | null>(null);
+  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '', channel: 'SMS' as 'SMS' | 'EMAIL', contact: '' });
+  const [sentTo, setSentTo] = useState<{ channel: 'SMS' | 'EMAIL'; phone: string | null; email: string | null } | null>(null);
   const [code, setCode] = useState('');
   const [verified, setVerified] = useState<Verified | null>(null);
   const [pw, setPw] = useState({ password: '', confirm: '', acceptTerms: false, privacyConsent: false });
@@ -80,15 +80,17 @@ export default function Onboarding() {
           <TextInput label="Company account number" inputMode="numeric" maxLength={10} required autoFocus value={form.accountNumber} onChange={(e) => setForm({ ...form, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })} hint="10-digit NUBAN." error={fieldError(start.error, 'accountNumber')} />
           <TextInput label="Your full name" required autoComplete="name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} error={fieldError(start.error, 'fullName')} />
           <TextInput label="Your role in the company" required placeholder="e.g. Chief Financial Officer" value={form.roleInCompany} onChange={(e) => setForm({ ...form, roleInCompany: e.target.value })} error={fieldError(start.error, 'roleInCompany')} />
-          <p className="xs muted">A verification code will be sent to the phone number and e-mail address registered on the account with the Bank.</p>
-          <Button type="submit" variant="primary" size="lg" loading={start.loading} disabled={form.accountNumber.length !== 10 || form.fullName.trim().length < 3 || form.roleInCompany.trim().length < 2}>Continue</Button>
+          <SelectInput label="Verification method" value={form.channel} options={[{ value: 'SMS', label: 'SMS one-time code' }, { value: 'EMAIL', label: 'Email one-time code' }]} onChange={(e) => setForm({ ...form, channel: e.target.value as 'SMS' | 'EMAIL', contact: '' })} />
+          <TextInput label={form.channel === 'SMS' ? 'Registered mobile number' : 'Registered email address'} type={form.channel === 'SMS' ? 'tel' : 'email'} autoComplete={form.channel === 'SMS' ? 'tel' : 'email'} placeholder={form.channel === 'SMS' ? 'Enter the number registered with the Bank' : 'Enter the email registered with the Bank'} required value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} hint="For your security, this must match the Bank's existing record. Entering a new number or email here will not change the delivery destination." />
+          <p className="xs muted">We send a one-time code only to the registered contact you confirm. An authenticator app can be set up after secure enrolment. In the demo, messages use a test outbox, not real SMS/email delivery.</p>
+          <Button type="submit" variant="primary" size="lg" loading={start.loading} disabled={form.accountNumber.length !== 10 || form.fullName.trim().length < 3 || form.roleInCompany.trim().length < 2 || !form.contact.trim()}>Continue</Button>
           <p className="small muted">Already registered? <Link to="/login">Sign in</Link></p>
         </form>
       )}
 
       {stage === 'OTP' && sentTo && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify.run(); }}>
-          <div><h2>Verify it’s you</h2><p className="muted">If the account could be verified, we sent a 6-digit code to <strong>{sentTo.phone}</strong>{sentTo.email && <> and <strong>{sentTo.email}</strong></>}, the details registered with the Bank.</p></div>
+          <div><h2>Verify it’s you</h2><p className="muted">We sent a 6-digit code to the registered {sentTo.channel === 'SMS' ? 'mobile number' : 'email address'} <strong>{sentTo.channel === 'SMS' ? sentTo.phone : sentTo.email}</strong>.</p><p className="xs muted">Demo environment: the OTP is recorded in the test message outbox rather than sent to a real phone or email inbox.</p></div>
           <OtpField value={code} onChange={setCode} error={otpErrorMessage(verify.error)} />
           <Button type="submit" variant="primary" size="lg" loading={verify.loading} disabled={code.length !== 6}>Verify</Button>
           <div className="row between">
