@@ -8,6 +8,7 @@ import { maskAccount, maskEmail, maskPhone } from '../../lib/mask.js';
 import { nextRef } from '../../lib/ids.js';
 import { actorOf, parse, requireCustomer, requireStaff, ok } from '../../http/context.js';
 import { integrations } from '../../integrations/index.js';
+import { IntegrationError } from '../../integrations/types.js';
 import { audit } from '../audit/audit.js';
 import { getActive } from '../config/service.js';
 import { issueOtp, verifyOtp, OTP_MESSAGES } from './otp.js';
@@ -136,7 +137,19 @@ export async function identityRoutes(app: FastifyInstance) {
       await audit(c, actor, { action: 'OTP_ISSUED', entityType: 'onboarding_journey', entityId: j.id, metadata: { purpose: 'ONBOARDING', channels: [body.channel] } });
       return { token, otp, enrolment: secret ? { uri: otpauthUri(secret, 'Demo ABC Manufacturing'), secret } : null };
     });
-    if (!isDemoAuthenticator) await deliverOnboardingOtp(cba, out.otp.code, body.channel);
+    if (!isDemoAuthenticator) {
+      try {
+        await deliverOnboardingOtp(cba, out.otp.code, body.channel);
+      } catch (error) {
+        if (error instanceof IntegrationError && error.system === 'Twilio') {
+          throw unprocessable(
+            'DEMO_SMS_UNAVAILABLE',
+            'Twilio rejected the SMS request. For this demo account, select Google Authenticator under Verification method instead.',
+          );
+        }
+        throw error;
+      }
+    }
     reply.setCookie(ONB_COOKIE, out.token, cookieOpts(1800));
     // The setup URI is returned only for a short-lived demo-only onboarding session.
     return ok(reply, {
