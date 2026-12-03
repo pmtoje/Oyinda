@@ -34,8 +34,12 @@ export default function StaffLogin() {
   const verify = useAction(async () => {
     await api.post('/api/auth/staff/mfa/verify', { code });
     await refresh();
+    // Route by verified server-side role, not by a username or password embedded in the frontend.
+    const me = await api.get<{ type: string; user?: { roles?: string[] } }>('/api/auth/me');
+    const isSuperAdmin = me.type === 'STAFF' && me.user?.roles?.includes('SUPER_ADMIN');
     const from = loc.state?.from;
-    nav(from && (from.startsWith('/work') || from.startsWith('/admin')) ? from : '/work', { replace: true });
+    const safeReturn = from && (/^\/work(?:\/|$)/.test(from) || /^\/admin(?:\/|$)/.test(from));
+    nav(safeReturn ? from : isSuperAdmin ? '/admin/users' : '/work', { replace: true });
   });
   return (
     <AuthLayout heading="Credit360 staff workspace." text={local ? 'Sign in with your Credit360 username and password. A second factor from your authenticator app is required.' : 'Sign in with your Alternative Bank network (Active Directory) credentials. A second factor from your authenticator app is required.'}>
