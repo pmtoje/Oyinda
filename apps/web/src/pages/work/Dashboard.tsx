@@ -30,7 +30,7 @@ function TaskTable({ tasks, empty }: { tasks: WorkTask[]; empty: string }) {
       <td className="small">{t.amountText ?? '—'}</td>
       <td>{t.sla.state === 'BREACHED' ? <Status value="BREACHED" label="Overdue" /> : t.sla.state === 'WARNING' ? <Status value="WARNING" label="Due soon" /> : t.sla.state === 'ON_TRACK' ? <Status value="ON_TRACK" label="On track" /> : <Status value="OPEN" label="Pending" />}</td>
       <td className="small">{dateTime(t.createdAt)}</td>
-      <td><Link className="btn sm" to={`/work/facilities/${t.facilityId}?task=${t.id}`}>Open task</Link></td>
+      <td><Link className="btn primary sm" to={`/work/facilities/${t.facilityId}/decision?task=${t.id}`}>{t.taskType === 'APPROVAL' ? 'Review & decide' : 'Review & act'}</Link></td>
     </tr>)}</tbody>
   </table></div>;
 }
