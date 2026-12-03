@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/Shells';
 import { Alert, Button, ErrorAlert, TextInput, useAction } from '../../components/ui';
@@ -13,8 +14,18 @@ export default function CustomerLogin() {
   const { refresh } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [challenge, setChallenge] = useState<{ challengeId: string; otpSentTo: string } | null>(null);
+  const [challenge, setChallenge] = useState<{ challengeId: string; otpSentTo: string; method?: 'SMS' | 'TOTP' | 'TOTP_ENROL'; enrolment?: { uri: string } } | null>(null);
   const [code, setCode] = useState('');
+  const qr = useMemo(() => {
+    if (challenge?.method !== 'TOTP_ENROL' || !challenge.enrolment?.uri) return null;
+    const image = qrcode(0, 'M');
+    image.addData(challenge.enrolment.uri);
+    image.make();
+    const size = image.getModuleCount();
+    const dark: { x: number; y: number }[] = [];
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (image.isDark(y, x)) dark.push({ x, y });
+    return { size, dark };
+  }, [challenge]);
   const start = useAction(async () => { setChallenge(await api.post('/api/auth/customer/login/start', { email, password })); setCode(''); });
   const verify = useAction(async () => {
     await api.post('/api/auth/customer/login/verify', { email, challengeId: challenge!.challengeId, code });
@@ -23,7 +34,7 @@ export default function CustomerLogin() {
     nav(loc.state?.from?.startsWith('/portal') ? loc.state.from : '/portal', { replace: true });
   });
   return (
-    <AuthLayout heading="Welcome back." text="Sign in with your company e-mail address and password. We then send a one-time code to the mobile number on your Alternative Bank record.">
+    <AuthLayout heading="Welcome back." text="Sign in with your company e-mail and password, then verify your identity with your assigned security method.">
       {!challenge ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void start.run(); }}>
           <div><h2>Sign in</h2><p className="muted">Customer portal</p></div>
@@ -37,13 +48,24 @@ export default function CustomerLogin() {
         </form>
       ) : (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify.run(); }}>
-          <div><h2>Enter your code</h2><p className="muted">We sent a 6-digit code to <strong>{challenge.otpSentTo}</strong>.</p></div>
+          <div><h2>{challenge.method === 'TOTP_ENROL' ? 'Set up your Google Authenticator' : 'Enter your verification code'}</h2><p className="muted">{challenge.method === 'SMS' ? <>We sent a 6-digit code to <strong>{challenge.otpSentTo}</strong>.</> : challenge.method === 'TOTP_ENROL' ? 'This is your one-time setup. Scan your unique QR code with Google Authenticator, then enter the generated six-digit code. Keep the entry in your app for future sign-ins.' : 'Enter the current six-digit code from your existing Google Authenticator entry. You do not need to scan again.'}</p></div>
+          {qr && (
+            <div className="panel"><div className="panel-body" style={{ display: 'grid', justifyItems: 'center', gap: 12 }}>
+              <div style={{ padding: 12, background: '#fff', borderRadius: 12 }}>
+                <svg viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`} width={224} height={224} role="img" aria-label="Personal Google Authenticator QR code" style={{ display: 'block', maxWidth: '100%' }}>
+                  <rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#fff" />
+                  {qr.dark.map(({ x, y }) => <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#000" />)}
+                </svg>
+              </div>
+              <p className="xs muted">Your QR is private. Do not share it.</p>
+            </div></div>
+          )}
           {verify.error && (verify.error as any).status === 423 ? <Alert tone="danger" title="Sign-in locked">{(verify.error as any).message}</Alert> : null}
           <OtpField value={code} onChange={setCode} error={verify.error && (verify.error as any).status !== 423 ? otpErrorMessage(verify.error) : undefined} />
           <Button type="submit" variant="primary" size="lg" loading={verify.loading} disabled={code.length !== 6}>Sign in</Button>
           <div className="row between">
             <Button variant="ghost" size="sm" onClick={() => { setChallenge(null); setCode(''); setPassword(''); }}>Start again</Button>
-            <ResendButton onResend={() => start.run()} />
+            {challenge.method === 'SMS' && <ResendButton onResend={() => start.run()} />}
           </div>
         </form>
       )}
