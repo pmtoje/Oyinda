@@ -433,7 +433,7 @@ export async function identityRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
   app.post('/api/auth/customer/login/start', { config: AUTH_LIMIT }, async (req, reply) => {
     const body = parse(z.object({ email: z.email().max(200).transform((s) => s.toLowerCase()), password: z.string().min(1).max(256) }), req.body);
-    const user = await maybe<any>(db, `SELECT u.*, c.status AS customer_status, c.is_demo AS is_demo FROM customer_user u JOIN customer c ON c.id=u.customer_id WHERE lower(u.email)=$1`, [body.email]);
+    const user = await maybe<any>(db, `SELECT u.*, c.status AS customer_status, c.is_demo AS is_demo, c.legal_name AS business_label FROM customer_user u JOIN customer c ON c.id=u.customer_id WHERE lower(u.email)=$1`, [body.email]);
     const policy = ((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload ?? { maxFailedAttempts: 5, lockMinutes: 30 }) as any;
     const generic = () => unauthorized('The e-mail address or password is incorrect.');
     if (user?.locked_until && new Date(user.locked_until) > new Date()) throw new AppError(423, 'ACCOUNT_LOCKED', `Too many failed attempts. Your sign-in is locked for ${policy.lockMinutes} minutes.`);
@@ -455,18 +455,19 @@ export async function identityRoutes(app: FastifyInstance) {
     // synthetic demo customer only, offer one-time TOTP setup after a valid password.
     // Real customers keep the bank-verified SMS step until an approved enrolment path exists.
     if (user.mfa_enrolled_at || isSyntheticDemo) {
+      const authenticatorLabel = `Customer - ${user.business_label} | ${user.email}`;
       const setup = await tx(async (c) => {
         const u = await one<any>(c, 'SELECT mfa_enrolled_at, mfa_pending_secret_enc FROM customer_user WHERE id=$1 FOR UPDATE', [user.id]);
         if (u.mfa_enrolled_at) return null;
         const secret = u.mfa_pending_secret_enc ? decryptField(u.mfa_pending_secret_enc) : newTotpSecret();
         if (!u.mfa_pending_secret_enc) await q(c, 'UPDATE customer_user SET mfa_pending_secret_enc=$2 WHERE id=$1', [user.id, encryptField(secret)]);
-        return { uri: otpauthUri(secret, user.email) };
+        return { uri: otpauthUri(secret, user.email, `Customer - ${user.business_label}`) };
       });
       // Challenge proves that the password was accepted; it is consumed only
       // after successful TOTP, and never returned as an authentication session.
       const otp = await issueOtp(db, { purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), channel: 'EMAIL', destinationMasked: 'GOOGLE_AUTHENTICATOR', ip: req.ip });
       await audit(db, actorOf(req), { action: 'CUSTOMER_TOTP_CHALLENGE', entityType: 'customer_user', entityId: user.id, customerId: user.customer_id, metadata: { enrolling: !!setup } });
-      return ok(reply, { challengeId: otp.challengeId, otpSentTo: 'your authenticator app', method: setup ? 'TOTP_ENROL' : 'TOTP', ...(setup ? { enrolment: setup } : {}) });
+      return ok(reply, { challengeId: otp.challengeId, otpSentTo: 'your authenticator app', method: setup ? 'TOTP_ENROL' : 'TOTP', authenticatorLabel, ...(setup ? { enrolment: setup } : {}) });
     }
     const otp = await issueOtp(db, { purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), channel: 'SMS', destinationMasked: maskPhone(user.phone), ip: req.ip });
     await dispatchOtp('SMS', user.phone, otp.code, 'sign-in');
@@ -564,6 +565,10 @@ export async function identityRoutes(app: FastifyInstance) {
       return sess;
     });
     setSessionCookie(reply, s.token);
+    const staffRole = await maybe<{ name: string }>(db,
+      "SELECT r.name FROM user_role ur JOIN role r ON r.code=ur.role_code WHERE ur.user_id=$1 ORDER BY CASE WHEN ur.role_code='SUPER_ADMIN' THEN 0 ELSE 1 END, r.name LIMIT 1",
+      [user.id]);
+    const authenticatorLabel = `${staffRole?.name ?? 'Staff'} | ${user.ad_username}`;
     if (!user.mfa_enrolled_at) {
       // Preserve the pending TOTP seed across sign-ins. Replacing it on each
       // password login invalidates a QR the user has already scanned and
@@ -581,11 +586,11 @@ export async function identityRoutes(app: FastifyInstance) {
         if (!pending.mfa_pending_secret_enc) {
           await q(c, 'UPDATE app_user SET mfa_pending_secret_enc=$2 WHERE id=$1', [user.id, encryptField(secret)]);
         }
-        return { secret, uri: otpauthUri(secret, user.email) };
+        return { secret, uri: otpauthUri(secret, user.ad_username, staffRole?.name ?? 'Staff') };
       });
-      if (enrolment) return ok(reply, { mfa: 'ENROL', csrfToken: s.csrfToken, enrolment });
+      if (enrolment) return ok(reply, { mfa: 'ENROL', csrfToken: s.csrfToken, enrolment, authenticatorLabel });
     }
-    return ok(reply, { mfa: 'VERIFY', csrfToken: s.csrfToken });
+    return ok(reply, { mfa: 'VERIFY', csrfToken: s.csrfToken, authenticatorLabel });
   });
 
   // ---------------------------------------------------------------------------
