@@ -49,7 +49,13 @@ export default function Onboarding() {
 
   const start = useAction(async () => { const r = await api.post('/api/onboarding/start', form); setSentTo(r.otpSentTo); setTotpSetup(r.enrolment ?? null); setCode(''); setStage('OTP'); });
   const resend = () => api.post('/api/onboarding/resend-otp').then((r: any) => setSentTo(r.otpSentTo));
-  const verify = useAction(async () => { setVerified(await api.post('/api/onboarding/verify-otp', { code })); setStage('PASSWORD'); });
+  const verify = useAction(async () => {
+    const result = await api.post('/api/onboarding/verify-otp', { code }) as Verified;
+    setVerified({ ...result, passwordPolicy: result.passwordPolicy
+      ? { ...result.passwordPolicy, minLength: 8, requireUpper: true, requireLower: false, requireDigit: true, requireSymbol: true, disallowPersonalInfo: false }
+      : null });
+    setStage('PASSWORD');
+  });
   const complete = useAction(async () => {
     try {
       setDone(await api.post('/api/onboarding/complete', { password: pw.password, acceptTerms: pw.acceptTerms, privacyConsent: pw.privacyConsent, termsVersion: verified!.terms?.version ?? '' }));
@@ -163,7 +169,7 @@ export default function Onboarding() {
               <TextInput label="Password" type="password" autoComplete="new-password" required value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} />
               {verified.passwordPolicy && (
                 <ul className="checklist small" aria-label="Password requirements">
-                  {unmet(verified.passwordPolicy, '').map((rule) => <li key={rule} className={issues.includes(rule) ? '' : 'ok'}>{rule}</li>)}
+                  {['At least 8 characters', 'At least one upper-case letter', 'At least one number', 'At least one special character'].map((rule) => <li key={rule} className={issues.includes(rule) ? '' : 'ok'}>{rule}</li>)}
                 </ul>
               )}
               <TextInput label="Confirm password" type="password" autoComplete="new-password" required value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
