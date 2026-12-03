@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/Shells';
 import { Alert, Button, ErrorAlert, TextInput, useAction } from '../../components/ui';
@@ -16,6 +17,19 @@ export default function StaffLogin() {
   const [password, setPassword] = useState('');
   const [mfa, setMfa] = useState<{ mfa: 'ENROL' | 'VERIFY'; enrolment?: { secret: string; uri: string } } | null>(null);
   const [code, setCode] = useState('');
+  // Generate the TOTP QR on-device; never send the setup secret to a remote QR provider.
+  const qr = useMemo(() => {
+    if (mfa?.mfa !== 'ENROL' || !mfa.enrolment?.uri) return null;
+    const value = qrcode(0, 'M');
+    value.addData(mfa.enrolment.uri);
+    value.make();
+    const size = value.getModuleCount();
+    const dark: { x: number; y: number }[] = [];
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++)
+        if (value.isDark(y, x)) dark.push({ x, y });
+    return { size, dark };
+  }, [mfa]);
   const login = useAction(async () => { const r = await api.post('/api/auth/staff/login', { username, password }); setPassword(''); setMfa(r); });
   const verify = useAction(async () => {
     await api.post('/api/auth/staff/mfa/verify', { code });
@@ -43,14 +57,24 @@ export default function StaffLogin() {
               <div><h2>Set up your authenticator</h2><p className="muted">Multi-factor authentication is required for all staff. This is a one-time setup.</p></div>
               <ol className="small" style={{ paddingLeft: 18, margin: 0 }}>
                 <li>Open the Bank-approved authenticator app on your work phone.</li>
-                <li>Choose <strong>Add account</strong> → <strong>Enter a setup key</strong>, account name “Credit360”, time-based.</li>
-                <li>Enter the key below, then type the 6-digit code the app shows.</li>
+                <li>Choose <strong>Add account</strong> → <strong>Scan a QR code</strong> and scan the code below.</li>
+                <li>Enter the 6-digit code shown in your app. If scanning is unavailable, use the manual setup key.</li>
               </ol>
-              <div className="panel"><div className="panel-body">
-                <div className="xs muted">Setup key</div>
-                <div className="mono" style={{ fontSize: '1.05rem', letterSpacing: '0.08em', wordBreak: 'break-all' }} aria-label="Setup key">{mfa.enrolment.secret.match(/.{1,4}/g)?.join(' ')}</div>
-                <details className="small" style={{ marginTop: 8 }}><summary>Show full setup link</summary><div className="mono xs" style={{ wordBreak: 'break-all' }}>{mfa.enrolment.uri}</div></details>
-              </div></div>
+              {qr && (
+                <div className="panel"><div className="panel-body" style={{ display: "grid", justifyItems: "center", gap: 12 }}>
+                  <div className="small">Scan with your authenticator app</div>
+                  <div style={{ padding: 12, background: "#fff", borderRadius: 12 }}>
+                    <svg viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`} width={224} height={224} role="img" aria-label="Authenticator setup QR code" style={{ display: "block", maxWidth: "100%", imageRendering: "pixelated" }}>
+                      <rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#fff" />
+                      {qr.dark.map(({ x, y }) => <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#000" />)}
+                    </svg>
+                  </div>
+                  <details className="small" style={{ width: "100%" }}>
+                    <summary>Cannot scan? Use manual setup key</summary>
+                    <div className="mono" style={{ marginTop: 8, wordBreak: "break-all", letterSpacing: "0.08em" }} aria-label="Setup key">{mfa.enrolment.secret.match(/.{1,4}/g)?.join(" ")}</div>
+                  </details>
+                </div></div>
+              )}
               <Alert tone="warn">Do not share this key. If you are not setting up a new device, stop and contact Information Security.</Alert>
             </>
           ) : (
