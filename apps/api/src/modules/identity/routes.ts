@@ -18,6 +18,12 @@ import { changePassword, issueStaffLink, localStaffAuth, passwordExpired, setPas
 import { newTotpSecret, otpauthUri, verifyTotp } from './totp.js';
 import { recordStep } from '../analytics/journey.js';
 
+/** Demo presentation override only: approved production policy remains immutable. */
+function demoCustomerPasswordPolicy(policy: PasswordPolicy | undefined | null): PasswordPolicy | null {
+  if (!policy) return null;
+  return env().APP_ENV === 'production' ? policy : { ...policy, disallowPersonalInfo: false };
+}
+
 const ONB_COOKIE = 'gz_onb';
 const accountNumber = z.string().trim().regex(/^[0-9]{10}$/, 'Enter your 10-digit NUBAN account number.');
 const otpCode = z.string().trim().regex(/^[0-9]{6}$/, 'Enter the 6-digit code.');
@@ -71,7 +77,7 @@ export async function identityRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/onboarding/password-policy', async (_req, reply) => {
-    const p = (await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined;
+    const p = demoCustomerPasswordPolicy((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined);
     return ok(reply, p ?? null);
   });
 
@@ -230,7 +236,7 @@ export async function identityRoutes(app: FastifyInstance) {
     const existing = await maybe<{ id: string }>(db, 'SELECT id FROM customer WHERE cba_customer_id=$1', [cba.cbaCustomerId]);
     const registered = existing ? await maybe(db, 'SELECT 1 FROM customer_user WHERE customer_id=$1', [existing.id]) : undefined;
     const terms = await getActive(db, 'legal_terms', 'CUSTOMER_PORTAL');
-    const policy = (await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload ?? null;
+    const policy = demoCustomerPasswordPolicy((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined);
     const primary = cba.accounts.find((a: any) => a.currency === 'NGN') ?? cba.accounts[0];
     return ok(reply, {
       business: {
@@ -274,7 +280,7 @@ export async function identityRoutes(app: FastifyInstance) {
     if ((existingBiz && (await maybe(db, 'SELECT 1 FROM customer_user WHERE customer_id=$1', [existingBiz.id]))) || (await maybe(db, 'SELECT 1 FROM customer_user WHERE lower(email)=$1', [email]))) {
       throw conflict('ALREADY_REGISTERED', 'This business is already registered on Credit360. Sign in, or ask a colleague who manages your business’s Credit360 users to invite you.');
     }
-    const policy = (await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined;
+    const policy = demoCustomerPasswordPolicy((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined);
     if (!policy) throw conflict('NO_PASSWORD_POLICY', 'Sign-up is temporarily unavailable. Please try again later.');
     const issues = checkPassword(policy, body.password, [j.applicant_name ?? '', email, cba.businessName ?? '']);
     if (issues.length) throw unprocessable('PASSWORD_POLICY', 'Your password does not meet the Bank’s requirements.', { unmet: issues });
