@@ -522,9 +522,25 @@ export async function identityRoutes(app: FastifyInstance) {
     });
     setSessionCookie(reply, s.token);
     if (!user.mfa_enrolled_at) {
-      const secret = newTotpSecret();
-      await q(db, 'UPDATE app_user SET mfa_pending_secret_enc=$2 WHERE id=$1', [user.id, encryptField(secret)]);
-      return ok(reply, { mfa: 'ENROL', csrfToken: s.csrfToken, enrolment: { secret, uri: otpauthUri(secret, user.email) } });
+      // Preserve the pending TOTP seed across sign-ins. Replacing it on each
+      // password login invalidates a QR the user has already scanned and
+      // makes initial MFA enrolment appear to "change" every time.
+      // Serialize enrolment on this staff row to prevent concurrent logins
+      // generating different pending seeds.
+      const enrolment = await tx(async (c) => {
+        const pending = await one<{ mfa_pending_secret_enc: string | null; mfa_enrolled_at: Date | null }>(
+          c, 'SELECT mfa_pending_secret_enc, mfa_enrolled_at FROM app_user WHERE id=$1 FOR UPDATE', [user.id],
+        );
+        if (pending.mfa_enrolled_at) return null;
+        const secret = pending.mfa_pending_secret_enc
+          ? decryptField(pending.mfa_pending_secret_enc)
+          : newTotpSecret();
+        if (!pending.mfa_pending_secret_enc) {
+          await q(c, 'UPDATE app_user SET mfa_pending_secret_enc=$2 WHERE id=$1', [user.id, encryptField(secret)]);
+        }
+        return { secret, uri: otpauthUri(secret, user.email) };
+      });
+      if (enrolment) return ok(reply, { mfa: 'ENROL', csrfToken: s.csrfToken, enrolment });
     }
     return ok(reply, { mfa: 'VERIFY', csrfToken: s.csrfToken });
   });
