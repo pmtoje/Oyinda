@@ -80,8 +80,13 @@ export async function identityRoutes(app: FastifyInstance) {
       fullName: z.string().trim().min(3, 'Enter your full name.').max(120),
       roleInCompany: z.string().trim().min(2, 'Enter your role in the company.').max(80),
       channel: z.enum(['SMS', 'EMAIL']).default('SMS'),
-      contact: z.string().trim().min(3).max(254),
+      // Older cached onboarding pages may omit contact; return a useful API error
+      // instead of a generic Zod "expected string, received undefined".
+      contact: z.string().trim().min(3).max(254).optional(),
     }), req.body);
+    if (!body.contact) {
+      throw unprocessable('CONTACT_REQUIRED', 'Enter the phone number or email registered for this demo account. If you cannot see that field, refresh the onboarding page.');
+    }
     const actor = actorOf(req);
     const acctKey = hmac(body.accountNumber, 'account');
     // Identity comes from the core banking system only — never from the client.
