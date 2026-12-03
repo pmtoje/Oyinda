@@ -51,15 +51,23 @@ export async function identityRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
   const GENERIC_START = 'If the account can be verified, a verification code has been sent to the phone number and e-mail address registered with the Bank.';
 
-  async function sendOnboardingOtp(c: any, cba: any, subjectKey: string, ip: string) {
-    const masked = [maskPhone(cba.registeredPhone), cba.registeredEmail ? maskEmail(cba.registeredEmail) : null].filter(Boolean).join(' and ');
-    return issueOtp(c, { purpose: 'ONBOARDING', subjectKey, channel: 'SMS', destinationMasked: masked, ip });
+  type OnboardingChannel = 'SMS' | 'EMAIL';
+  const verifiedDestination = (cba: any, channel: OnboardingChannel) => channel === 'SMS' ? cba.registeredPhone : cba.registeredEmail;
+  async function sendOnboardingOtp(c: any, cba: any, subjectKey: string, ip: string, channel: OnboardingChannel) {
+    const destination = verifiedDestination(cba, channel);
+    if (!destination) throw unprocessable('CHANNEL_UNAVAILABLE', 'This verification method is not available for this account.');
+    return issueOtp(c, { purpose: 'ONBOARDING', subjectKey, channel, destinationMasked: channel === 'SMS' ? maskPhone(destination) : maskEmail(destination), ip });
   }
-  async function deliverOnboardingOtp(cba: any, code: string) {
-    await dispatchOtp('SMS', cba.registeredPhone, code, 'verification');
-    if (cba.registeredEmail) await dispatchOtp('EMAIL', cba.registeredEmail, code, 'verification');
+  async function deliverOnboardingOtp(cba: any, code: string, channel: OnboardingChannel) {
+    const destination = verifiedDestination(cba, channel);
+    if (!destination) throw unprocessable('CHANNEL_UNAVAILABLE', 'This verification method is not available for this account.');
+    await dispatchOtp(channel, destination, code, 'verification');
   }
-  const sentTo = (cba: any) => ({ phone: maskPhone(cba.registeredPhone), email: cba.registeredEmail ? maskEmail(cba.registeredEmail) : null });
+  const sentTo = (cba: any, channel: OnboardingChannel) => ({
+    channel,
+    phone: channel === 'SMS' ? maskPhone(cba.registeredPhone) : null,
+    email: channel === 'EMAIL' && cba.registeredEmail ? maskEmail(cba.registeredEmail) : null,
+  });
 
   app.get('/api/onboarding/password-policy', async (_req, reply) => {
     const p = (await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined;
@@ -71,6 +79,8 @@ export async function identityRoutes(app: FastifyInstance) {
       accountNumber,
       fullName: z.string().trim().min(3, 'Enter your full name.').max(120),
       roleInCompany: z.string().trim().min(2, 'Enter your role in the company.').max(80),
+      channel: z.enum(['SMS', 'EMAIL']).default('SMS'),
+      contact: z.string().trim().min(3).max(254),
     }), req.body);
     const actor = actorOf(req);
     const acctKey = hmac(body.accountNumber, 'account');
@@ -87,25 +97,34 @@ export async function identityRoutes(app: FastifyInstance) {
     if (account.status === 'PND' || account.status === 'DORMANT') {
       throw unprocessable('ACCOUNT_RESTRICTED', 'This account has a restriction. Please contact your relationship manager before continuing.');
     }
+    // User-entered contact information must NEVER change the registered OTP destination.
+    // The contact confirms possession of bank-held details; dispatch uses only CBA data.
+    const contact = body.channel === 'SMS' ? body.contact.replace(/[\s()-]/g, '') : body.contact.toLowerCase();
+    const registered = String(verifiedDestination(cba, body.channel) ?? '').trim();
+    const expected = body.channel === 'SMS' ? registered.replace(/[\s()-]/g, '') : registered.toLowerCase();
+    if (!expected || contact !== expected) {
+      await audit(db, actor, { action: 'ONBOARDING_CONTACT_MISMATCH', entityType: 'onboarding', outcome: 'FAILURE', metadata: { channel: body.channel, account: maskAccount(body.accountNumber) } });
+      throw unprocessable('CONTACT_NOT_VERIFIED', 'The contact details do not match the Bank record. Confirm the registered phone or e-mail with your relationship manager.');
+    }
     const out = await tx(async (c) => {
-      const otp = await sendOnboardingOtp(c, cba, acctKey, req.ip);
+      const otp = await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel);
       const token = randomToken();
       await q(c, `UPDATE onboarding_journey SET step='ABANDONED' WHERE account_number_hash=$1 AND step NOT IN ('COMPLETED','ABANDONED')`, [acctKey]);
       const j = await one<{ id: string }>(
         c,
         `INSERT INTO onboarding_journey(token_hash, account_number_hash, cba_customer_id, step, otp_challenge_id, cba_snapshot, ip, expires_at, applicant_name, applicant_role)
          VALUES ($1,$2,$3,'ACCOUNT_VERIFIED',$4,$5,$6, now() + interval '30 minutes', $7, $8) RETURNING id`,
-        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify(cba), req.ip, body.fullName, body.roleInCompany],
+        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify({ ...cba, onboardingChannel: body.channel }), req.ip, body.fullName, body.roleInCompany],
       );
       await recordStep(c, 'ONBOARDING', j.id, null, 'ACCOUNT', 'COMPLETED');
       await recordStep(c, 'ONBOARDING', j.id, null, 'OTP', 'ENTERED');
-      await audit(c, actor, { action: 'OTP_ISSUED', entityType: 'onboarding_journey', entityId: j.id, metadata: { purpose: 'ONBOARDING', channels: cba.registeredEmail ? ['SMS', 'EMAIL'] : ['SMS'] } });
+      await audit(c, actor, { action: 'OTP_ISSUED', entityType: 'onboarding_journey', entityId: j.id, metadata: { purpose: 'ONBOARDING', channels: [body.channel] } });
       return { token, otp };
     });
-    await deliverOnboardingOtp(cba, out.otp.code);
+    await deliverOnboardingOtp(cba, out.otp.code, body.channel);
     reply.setCookie(ONB_COOKIE, out.token, cookieOpts(1800));
     // SWR technology control 2: the name enquiry is generic — the account name is shown only after the OTP proves control.
-    return ok(reply, { message: GENERIC_START, otpSentTo: sentTo(cba), expiresInSeconds: env().OTP_TTL_SECONDS });
+    return ok(reply, { message: GENERIC_START, otpSentTo: sentTo(cba, body.channel), expiresInSeconds: env().OTP_TTL_SECONDS });
   });
 
   async function loadJourney(req: FastifyRequest) {
@@ -121,13 +140,14 @@ export async function identityRoutes(app: FastifyInstance) {
     if (j.step !== 'ACCOUNT_VERIFIED') throw conflict('STEP', 'This step is already complete.');
     const cba = j.cba_snapshot;
     const otp = await tx(async (c) => {
-      const o = await sendOnboardingOtp(c, cba, j.account_number_hash, req.ip);
+      const o = await sendOnboardingOtp(c, cba, j.account_number_hash, req.ip, cba.onboardingChannel === 'EMAIL' ? 'EMAIL' : 'SMS');
       await q(c, 'UPDATE onboarding_journey SET otp_challenge_id=$2 WHERE id=$1', [j.id, o.challengeId]);
       await audit(c, actorOf(req), { action: 'OTP_RESENT', entityType: 'onboarding_journey', entityId: j.id });
       return o;
     });
-    await deliverOnboardingOtp(cba, otp.code);
-    return ok(reply, { otpSentTo: sentTo(cba), expiresInSeconds: env().OTP_TTL_SECONDS });
+    const channel = cba.onboardingChannel === 'EMAIL' ? 'EMAIL' : 'SMS';
+    await deliverOnboardingOtp(cba, otp.code, channel);
+    return ok(reply, { otpSentTo: sentTo(cba, channel), expiresInSeconds: env().OTP_TTL_SECONDS });
   });
 
   app.post('/api/onboarding/verify-otp', { config: AUTH_LIMIT }, async (req, reply) => {
