@@ -38,7 +38,7 @@ export default function Onboarding() {
   const nav = useNavigate();
   const { refresh } = useAuth();
   const [stage, setStage] = useState<Stage>('ACCOUNT');
-  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '', channel: 'SMS' as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' });
+  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '', channel: 'EMAIL' as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' });
   const [sentTo, setSentTo] = useState<{ channel: 'SMS' | 'EMAIL' | 'AUTHENTICATOR'; phone: string | null; email: string | null } | null>(null);
   const [totpSetup, setTotpSetup] = useState<{ uri: string; secret: string } | null>(null);
   const [code, setCode] = useState('');
@@ -93,16 +93,16 @@ export default function Onboarding() {
           <ErrorAlert error={start.error && !fieldError(start.error, 'accountNumber') ? start.error : null} />
           <TextInput label="Company account number" inputMode="numeric" maxLength={10} required autoFocus value={form.accountNumber} onChange={(e) => {
             const account = e.target.value.replace(/\D/g, '').slice(0, 10);
-            setForm({ ...form, accountNumber: account, channel: account === '0100000001' ? 'AUTHENTICATOR' : form.accountNumber === '0100000001' ? 'SMS' : form.channel, contact: account === form.accountNumber ? form.contact : '' });
+            setForm({ ...form, accountNumber: account, channel: account === '0100000001' ? 'AUTHENTICATOR' : form.accountNumber === '0100000001' ? 'EMAIL' : form.channel, contact: account === form.accountNumber ? form.contact : '' });
           }} hint="10-digit NUBAN." error={fieldError(start.error, 'accountNumber')} />
           <TextInput label="Your full name" required autoComplete="name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} error={fieldError(start.error, 'fullName')} />
           <TextInput label="Your role in the company" required placeholder="e.g. Chief Financial Officer" value={form.roleInCompany} onChange={(e) => setForm({ ...form, roleInCompany: e.target.value })} error={fieldError(start.error, 'roleInCompany')} />
-          {form.accountNumber === '0100000001' && <Alert tone="info">Demo account: Google Authenticator is recommended. It works without Twilio SMS delivery. You can also choose SMS or email, but those depend on provider configuration.</Alert>}
-          <SelectInput label="Verification process — choose how to verify" value={form.channel} options={[{ value: 'SMS', label: 'SMS one-time code' }, { value: 'EMAIL', label: 'Email one-time code' }, { value: 'AUTHENTICATOR', label: 'Google Authenticator (demo only)' }]} onChange={(e) => setForm({ ...form, channel: e.target.value as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' })} />
+          {form.accountNumber === '0100000001' && <Alert tone="info">SMS verification is temporarily disabled. For this demo account, use Google Authenticator without SMS, or choose email verification (currently using the test outbox).</Alert>}
+          <SelectInput label="Verification process — choose how to verify" value={form.channel} options={[{ value: 'AUTHENTICATOR', label: 'Google Authenticator (demo only)' }, { value: 'EMAIL', label: 'Email one-time code' }]} onChange={(e) => setForm({ ...form, channel: e.target.value as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' })} />
           <TextInput label={form.channel === 'EMAIL' ? 'Registered email address' : 'Registered mobile number'} type={form.channel === 'EMAIL' ? 'email' : 'tel'} autoComplete={form.channel === 'EMAIL' ? 'email' : 'tel'} placeholder={form.channel === 'EMAIL' ? 'Enter the email registered with the Bank' : 'Enter the number registered with the demo account'} required value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} hint="For your security, this must match the Bank's existing record. Entering a new number or email here will not change the delivery destination." />
           {form.channel === 'AUTHENTICATOR'
             ? <Alert tone="warn">Demo simulation only. Scan a QR code with Google Authenticator to test the onboarding experience. This does not prove ownership of a real bank account and is unavailable for production customers.</Alert>
-            : <p className="xs muted">A code is sent only to the bank-registered contact. SMS/email availability depends on the configured messaging provider.</p>}
+            : <p className="xs muted">SMS verification is temporarily unavailable. Email verification for the demo currently uses the test outbox rather than a real mailbox.</p>}
           <Button type="submit" variant="primary" size="lg" loading={start.loading} disabled={form.accountNumber.length !== 10 || form.fullName.trim().length < 3 || form.roleInCompany.trim().length < 2 || !form.contact.trim()}>Continue</Button>
           <p className="small muted">Already registered? <Link to="/login">Sign in</Link></p>
         </form>
