@@ -258,6 +258,42 @@ export async function identityRoutes(app: FastifyInstance) {
     });
   });
 
+  /**
+   * Staging synthetic-customer recovery only. A new TOTP enrollment is NOT
+   * sufficient to prove real-world identity and must never unlock real accounts.
+   * Requires a short-lived onboarding session with its OTP already verified.
+   */
+  app.post('/api/onboarding/demo-recover', { config: AUTH_LIMIT }, async (req, reply) => {
+    if (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK') {
+      throw forbidden('Demo recovery is not available for bank customers.');
+    }
+    const body = parse(z.object({ password: z.string().min(1).max(256) }), req.body);
+    const j = await loadJourney(req);
+    if (j.step !== 'OTP_VERIFIED' || j.cba_customer_id !== 'DEMO-CIF-100001' || j.cba_snapshot?.onboardingChannel !== 'AUTHENTICATOR') {
+      throw forbidden('Complete Google Authenticator verification for the synthetic demo account before recovering its password.');
+    }
+    const policy = demoCustomerPasswordPolicy((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined);
+    if (!policy) throw conflict('NO_PASSWORD_POLICY', 'Password requirements are temporarily unavailable.');
+    const issues = checkPassword(policy, body.password);
+    if (issues.length) throw unprocessable('PASSWORD_POLICY', 'Your password does not meet the demo requirements.', { unmet: issues });
+    const passwordHash = await hashPassword(body.password);
+    const result = await tx(async (c) => {
+      const journey = await maybe<any>(c, "SELECT id,step,cba_customer_id FROM onboarding_journey WHERE id=$1 FOR UPDATE", [j.id]);
+      if (journey?.step !== 'OTP_VERIFIED' || journey.cba_customer_id !== 'DEMO-CIF-100001') throw conflict('RECOVERY_USED', 'This recovery verification has already been used.');
+      const user = await maybe<any>(c, `SELECT u.* FROM customer_user u JOIN customer cu ON cu.id=u.customer_id WHERE cu.cba_customer_id='DEMO-CIF-100001' AND cu.is_demo=true AND u.status='ACTIVE' FOR UPDATE OF u`);
+      if (!user) throw notFound('Demo account');
+      await q(c, 'UPDATE customer_user SET password_hash=$2, password_changed_at=now(), failed_password_count=0, failed_otp_count=0, locked_until=NULL WHERE id=$1', [user.id, passwordHash]);
+      await revokeAllFor(c, 'CUSTOMER', user.id, 'DEMO_PASSWORD_RECOVERY');
+      await q(c, "UPDATE onboarding_journey SET step='COMPLETED', completed_customer_user_id=$2 WHERE id=$1", [j.id, user.id]);
+      await audit(c, actorOf(req), { action: 'DEMO_CUSTOMER_PASSWORD_RECOVERED', entityType: 'customer_user', entityId: user.id, customerId: user.customer_id, metadata: { source: 'synthetic-only verified demo authenticator journey' } });
+      const session = await createSession(c, { subjectType: 'CUSTOMER', subjectId: user.id, mfaSatisfied: true, ip: req.ip, userAgent: req.headers['user-agent'] });
+      return { session, user };
+    });
+    reply.clearCookie(ONB_COOKIE, { path: '/' });
+    setSessionCookie(reply, result.session.token);
+    return ok(reply, { csrfToken: result.session.csrfToken, username: result.user.email, recovered: true });
+  });
+
   app.post('/api/onboarding/complete', { config: AUTH_LIMIT }, async (req, reply) => {
     const body = parse(
       z.object({
