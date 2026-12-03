@@ -15,7 +15,7 @@ export default function StaffLogin() {
   const local = meta?.staffAuthMode === 'local';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [mfa, setMfa] = useState<{ mfa: 'ENROL' | 'VERIFY'; enrolment?: { secret: string; uri: string } } | null>(null);
+  const [mfa, setMfa] = useState<{ mfa: 'ENROL' | 'VERIFY'; enrolment?: { secret: string; uri: string }; authenticatorLabel?: string } | null>(null);
   const [code, setCode] = useState('');
   // Generate the TOTP QR on-device; never send the setup secret to a remote QR provider.
   const qr = useMemo(() => {
@@ -58,7 +58,7 @@ export default function StaffLogin() {
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify.run(); }}>
           {mfa.mfa === 'ENROL' && mfa.enrolment ? (
             <>
-              <div><h2>Set up your authenticator</h2><p className="muted">Multi-factor authentication is required for all staff. This is a one-time setup.</p></div>
+              <div><h2>Set up your authenticator</h2><p className="muted">Multi-factor authentication is required for all staff. This is a one-time setup; the app will automatically save your role and username from the QR code.</p></div>
               <ol className="small" style={{ paddingLeft: 18, margin: 0 }}>
                 <li>Open the Bank-approved authenticator app on your work phone.</li>
                 <li>Choose <strong>Add account</strong> → <strong>Scan a QR code</strong> and scan the code below.</li>
@@ -66,7 +66,7 @@ export default function StaffLogin() {
               </ol>
               {qr && (
                 <div className="panel"><div className="panel-body" style={{ display: "grid", justifyItems: "center", gap: 12 }}>
-                  <div className="small"><strong>Scan this QR code</strong> using Google Authenticator or Microsoft Authenticator</div>
+                  <div className="small"><strong>Scan this QR code</strong> using Google Authenticator or Microsoft Authenticator. It will be saved as <strong>{mfa.authenticatorLabel}</strong>.</div>
                   <div style={{ padding: 12, background: "#fff", borderRadius: 12 }}>
                     <svg viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`} width={224} height={224} role="img" aria-label="Authenticator setup QR code" style={{ display: "block", maxWidth: "100%", imageRendering: "pixelated" }}>
                       <rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#fff" />
@@ -79,7 +79,7 @@ export default function StaffLogin() {
               <Alert tone="warn">Scan this QR code only with your approved authenticator. Never share it with anyone.</Alert>
             </>
           ) : (
-            <div><h2>Verification code</h2><p className="muted">Enter the 6-digit code from your authenticator app.</p></div>
+            <div><h2>Verification code</h2><p className="muted">Find <strong>{mfa.authenticatorLabel ?? 'your Credit360 staff account'}</strong> in your authenticator app and enter its current 6-digit code. The setup QR is shown only during enrolment to protect your account.</p></div>
           )}
           <OtpField value={code} onChange={setCode} label="Authenticator code" error={verify.error ? (verify.error as any).message : undefined} />
           <Button type="submit" variant="primary" size="lg" loading={verify.loading} disabled={code.length !== 6}>Verify and continue</Button>
