@@ -69,7 +69,7 @@ export default function RecoverAccount() {
           <form className="stack" onSubmit={(e) => { e.preventDefault(); void begin.run(); }}>
             <h2>Recover existing account</h2>
             <Alert tone="warn">Google Authenticator recovery is currently available for the synthetic ABC Manufacturing demo account only. Real customer account recovery requires a bank-approved verification process.</Alert>
-            <TextInput label="Business account number" required inputMode="numeric" maxLength={10} value={account} onChange={(e) => setAccount(e.target.value.replace(/\\D/g, '').slice(0, 10))} />
+            <TextInput label="Business account number" required inputMode="numeric" maxLength={10} value={account} onChange={(e) => setAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} />
             <TextInput label="Your full name" required value={fullName} onChange={(e) => setFullName(e.target.value)} />
             <TextInput label="Role in the business" required value={role} onChange={(e) => setRole(e.target.value)} />
             <TextInput label="Registered demo mobile number" type="tel" required value={contact} onChange={(e) => setContact(e.target.value)} />
