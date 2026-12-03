@@ -45,6 +45,13 @@ const schema = z.object({
   CBA_MODE: integrationMode.default('mock'),
   IDENTITY_MODE: integrationMode.default('mock'),
   MESSAGING_MODE: integrationMode.default('mock'),
+  /** Demo-only Twilio SMS option. Email continues through mock_outbox. */
+  DEMO_SMS_PROVIDER: z.enum(['mock', 'twilio']).default('mock'),
+  TWILIO_ACCOUNT_SID: z.string().regex(/^AC[0-9a-f]{32}$/i).optional(),
+  TWILIO_AUTH_TOKEN: z.string().min(20).optional(),
+  TWILIO_FROM_NUMBER: z.string().regex(/^\+[1-9]\d{5,14}$/).optional(),
+  TWILIO_MESSAGING_SERVICE_SID: z.string().regex(/^MG[0-9a-f]{32}$/i).optional(),
+  TWILIO_TEST_RECIPIENT: z.string().regex(/^(?:0[789][01]\d{8}|\+234[789][01]\d{8})$/).optional(),
   AD_MODE: integrationMode.default('mock'),
   BUREAU_MODE: integrationMode.default('mock'),
   RARORAC_MODE: integrationMode.default('mock'),
@@ -91,6 +98,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (unset.length) throw new Error(`Invalid configuration: ${unset.join(', ')} must be set explicitly in a deployed container`);
   }
   if (env.APP_ENV === 'production' && env.DEMO_STAFF_PASSWORD) throw new Error('DEMO_STAFF_PASSWORD must not be set in production');
+  if (env.DEMO_SMS_PROVIDER === 'twilio') {
+    if (env.APP_ENV === 'production') throw new Error('Demo Twilio SMS transport must never be enabled in production');
+    if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !env.TWILIO_TEST_RECIPIENT || !(env.TWILIO_FROM_NUMBER || env.TWILIO_MESSAGING_SERVICE_SID)) {
+      throw new Error('Twilio demo requires account SID, auth token, a verified sender and an allowlisted test recipient');
+    }
+  }
   if (env.STORAGE_BACKEND === 'supabase' && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY)) {
     throw new Error('STORAGE_BACKEND=supabase requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
   }
