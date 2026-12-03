@@ -182,7 +182,7 @@ export default function Onboarding() {
                   <Field label="Data privacy terms">{() => <div className="panel small" style={{ maxHeight: 140, overflowY: 'auto', padding: 12 }} tabIndex={0}>{verified.terms!.privacyText}</div>}</Field>
                   <Check label="I accept the data privacy terms (NDPA 2023)." checked={pw.privacyConsent} onChange={(e) => setPw({ ...pw, privacyConsent: e.target.checked })} />
                 </>
-              ) : <Alert tone="warn">The terms are temporarily unavailable. Please try again shortly.</Alert>
+              ) : <Alert tone="warn">The terms are temporarily unavailable. Please try again shortly.</Alert>}
               <ErrorAlert error={complete.error} />
               <Button type="submit" variant="primary" size="lg" loading={complete.loading} disabled={verified.alreadyRegistered || !verified.terms || !pw.acceptTerms || !pw.privacyConsent || !pw.password || !pw.confirm}>Create account</Button>
             </>
