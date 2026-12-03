@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { Link, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/Shells';
 import { Alert, Button, Check, Drawer, ErrorAlert, Field, KV, SelectInput, TextInput, fieldError, useAction } from '../../components/ui';
@@ -37,15 +38,16 @@ export default function Onboarding() {
   const nav = useNavigate();
   const { refresh } = useAuth();
   const [stage, setStage] = useState<Stage>('ACCOUNT');
-  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '', channel: 'SMS' as 'SMS' | 'EMAIL', contact: '' });
-  const [sentTo, setSentTo] = useState<{ channel: 'SMS' | 'EMAIL'; phone: string | null; email: string | null } | null>(null);
+  const [form, setForm] = useState({ accountNumber: '', fullName: '', roleInCompany: '', channel: 'SMS' as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' });
+  const [sentTo, setSentTo] = useState<{ channel: 'SMS' | 'EMAIL' | 'AUTHENTICATOR'; phone: string | null; email: string | null } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{ uri: string; secret: string } | null>(null);
   const [code, setCode] = useState('');
   const [verified, setVerified] = useState<Verified | null>(null);
   const [pw, setPw] = useState({ password: '', confirm: '', acceptTerms: false, privacyConsent: false });
   const [popup, setPopup] = useState<string[] | null>(null);
   const [done, setDone] = useState<{ username: string; welcomeEmailSentTo: string } | null>(null);
 
-  const start = useAction(async () => { const r = await api.post('/api/onboarding/start', form); setSentTo(r.otpSentTo); setCode(''); setStage('OTP'); });
+  const start = useAction(async () => { const r = await api.post('/api/onboarding/start', form); setSentTo(r.otpSentTo); setTotpSetup(r.enrolment ?? null); setCode(''); setStage('OTP'); });
   const resend = () => api.post('/api/onboarding/resend-otp').then((r: any) => setSentTo(r.otpSentTo));
   const verify = useAction(async () => { setVerified(await api.post('/api/onboarding/verify-otp', { code })); setStage('PASSWORD'); });
   const complete = useAction(async () => {
@@ -66,6 +68,18 @@ export default function Onboarding() {
     void complete.run();
   };
 
+  const qr = useMemo(() => {
+    if (!totpSetup?.uri) return null;
+    const value = qrcode(0, 'M');
+    value.addData(totpSetup.uri);
+    value.make();
+    const size = value.getModuleCount();
+    const dark: { x: number; y: number }[] = [];
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++)
+        if (value.isDark(y, x)) dark.push({ x, y });
+    return { size, dark };
+  }, [totpSetup]);
   const idx = STAGES.findIndex(([s]) => s === stage);
   return (
     <AuthLayout heading="Set up Credit360 for your business." text="We verify your business against the Bank's records. Your registered details come directly from core banking, so you do not need to re-enter them.">
@@ -80,9 +94,11 @@ export default function Onboarding() {
           <TextInput label="Company account number" inputMode="numeric" maxLength={10} required autoFocus value={form.accountNumber} onChange={(e) => setForm({ ...form, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })} hint="10-digit NUBAN." error={fieldError(start.error, 'accountNumber')} />
           <TextInput label="Your full name" required autoComplete="name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} error={fieldError(start.error, 'fullName')} />
           <TextInput label="Your role in the company" required placeholder="e.g. Chief Financial Officer" value={form.roleInCompany} onChange={(e) => setForm({ ...form, roleInCompany: e.target.value })} error={fieldError(start.error, 'roleInCompany')} />
-          <SelectInput label="Verification method" value={form.channel} options={[{ value: 'SMS', label: 'SMS one-time code' }, { value: 'EMAIL', label: 'Email one-time code' }]} onChange={(e) => setForm({ ...form, channel: e.target.value as 'SMS' | 'EMAIL', contact: '' })} />
-          <TextInput label={form.channel === 'SMS' ? 'Registered mobile number' : 'Registered email address'} type={form.channel === 'SMS' ? 'tel' : 'email'} autoComplete={form.channel === 'SMS' ? 'tel' : 'email'} placeholder={form.channel === 'SMS' ? 'Enter the number registered with the Bank' : 'Enter the email registered with the Bank'} required value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} hint="For your security, this must match the Bank's existing record. Entering a new number or email here will not change the delivery destination." />
-          <p className="xs muted">We send a one-time code only to the registered contact you confirm. An authenticator app can be set up after secure enrolment. In the demo, messages use a test outbox, not real SMS/email delivery.</p>
+          <SelectInput label="Verification method" value={form.channel} options={[{ value: 'SMS', label: 'SMS one-time code' }, { value: 'EMAIL', label: 'Email one-time code' }, { value: 'AUTHENTICATOR', label: 'Google Authenticator (demo only)' }]} onChange={(e) => setForm({ ...form, channel: e.target.value as 'SMS' | 'EMAIL' | 'AUTHENTICATOR', contact: '' })} />
+          <TextInput label={form.channel === 'EMAIL' ? 'Registered email address' : 'Registered mobile number'} type={form.channel === 'EMAIL' ? 'email' : 'tel'} autoComplete={form.channel === 'EMAIL' ? 'email' : 'tel'} placeholder={form.channel === 'EMAIL' ? 'Enter the email registered with the Bank' : 'Enter the number registered with the demo account'} required value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} hint="For your security, this must match the Bank's existing record. Entering a new number or email here will not change the delivery destination." />
+          {form.channel === 'AUTHENTICATOR'
+            ? <Alert tone="warn">Demo simulation only. Scan a QR code with Google Authenticator to test the onboarding experience. This does not prove ownership of a real bank account and is unavailable for production customers.</Alert>
+            : <p className="xs muted">A code is sent only to the bank-registered contact. SMS/email availability depends on the configured messaging provider.</p>}
           <Button type="submit" variant="primary" size="lg" loading={start.loading} disabled={form.accountNumber.length !== 10 || form.fullName.trim().length < 3 || form.roleInCompany.trim().length < 2 || !form.contact.trim()}>Continue</Button>
           <p className="small muted">Already registered? <Link to="/login">Sign in</Link></p>
         </form>
@@ -90,14 +106,33 @@ export default function Onboarding() {
 
       {stage === 'OTP' && sentTo && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify.run(); }}>
-          <div><h2>Verify it’s you</h2><p className="muted">We sent a 6-digit code to the registered {sentTo.channel === 'SMS' ? 'mobile number' : 'email address'} <strong>{sentTo.channel === 'SMS' ? sentTo.phone : sentTo.email}</strong>.</p><p className="xs muted">Demo environment: the OTP is recorded in the test message outbox rather than sent to a real phone or email inbox.</p></div>
+          {sentTo.channel === 'AUTHENTICATOR' ? (
+              <>
+                <div><h2>Set up Google Authenticator</h2><p className="muted">For this synthetic demo only, open Google Authenticator, tap Add account, select Scan a QR code, and scan below. Enter the generated six-digit code to continue.</p></div>
+                {qr && (
+                  <div className="panel"><div className="panel-body" style={{ display: 'grid', justifyItems: 'center', gap: 12 }}>
+                    <div style={{ padding: 12, background: '#fff', borderRadius: 12 }}>
+                      <svg viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`} width={224} height={224} role="img" aria-label="Demo authenticator QR code" style={{ display: 'block', maxWidth: '100%', imageRendering: 'pixelated' }}>
+                        <rect x={-4} y={-4} width={qr.size + 8} height={qr.size + 8} fill="#fff" />
+                        {qr.dark.map(({ x, y }) => <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#000" />)}
+                      </svg>
+                    </div>
+                    <p className="xs muted">Scan only with your own authenticator app. Do not share this QR code.</p>
+                  </div></div>
+                )}
+                {!qr && <Alert tone="warn">The QR code is unavailable. Restart demo onboarding to generate a new one.</Alert>}
+                <Alert tone="warn">Demo verification is not bank identity verification. No SMS is sent when this option is selected.</Alert>
+              </>
+            ) : (
+              <div><h2>Verify it’s you</h2><p className="muted">A 6-digit code was requested for the registered {sentTo.channel === 'SMS' ? 'mobile number' : 'email address'} <strong>{sentTo.channel === 'SMS' ? sentTo.phone : sentTo.email}</strong>.</p></div>
+            )}
           <OtpField value={code} onChange={setCode} error={otpErrorMessage(verify.error)} />
           <Button type="submit" variant="primary" size="lg" loading={verify.loading} disabled={code.length !== 6}>Verify</Button>
           <div className="row between">
             <Button variant="ghost" size="sm" onClick={() => { setStage('ACCOUNT'); setCode(''); }}>Change account number</Button>
-            <ResendButton onResend={resend} />
+            {sentTo.channel !== 'AUTHENTICATOR' && <ResendButton onResend={resend} />}
           </div>
-          <p className="xs muted">No longer have access to these details? Contact your relationship manager to update the account record before continuing.</p>
+          <p className="xs muted">{sentTo.channel === 'AUTHENTICATOR' ? 'If the QR expires, restart onboarding to generate a new one. This demo setup is separate from any later login MFA enrolment.' : 'If you no longer have access to the registered contact, ask your relationship manager to update the bank record.'}</p>
         </form>
       )}
 
