@@ -58,9 +58,7 @@ export default function Onboarding() {
   });
   const complete = useAction(async () => {
     try {
-      const result = verified!.alreadyRegistered
-        ? await api.post('/api/onboarding/demo-recover', { password: pw.password })
-        : await api.post('/api/onboarding/complete', { password: pw.password, acceptTerms: pw.acceptTerms, privacyConsent: pw.privacyConsent, termsVersion: verified!.terms?.version ?? '' });
+      const result = await api.post('/api/onboarding/complete', { password: pw.password, acceptTerms: pw.acceptTerms, privacyConsent: pw.privacyConsent, termsVersion: verified!.terms?.version ?? '' });
       setDone(result);
       setStage('DONE');
       // Registration already succeeded. Session refresh failure must not replace the welcome screen.
@@ -114,7 +112,7 @@ export default function Onboarding() {
             ? <Alert tone="warn">Demo simulation only. Scan a QR code with Google Authenticator to test the onboarding experience. This does not prove ownership of a real bank account and is unavailable for production customers.</Alert>
             : <p className="xs muted">SMS verification is temporarily unavailable. Email verification for the demo currently uses the test outbox rather than a real mailbox.</p>}
           <Button type="submit" variant="primary" size="lg" loading={start.loading} disabled={form.accountNumber.length !== 10 || form.fullName.trim().length < 3 || form.roleInCompany.trim().length < 2 || !form.contact.trim()}>Continue</Button>
-          <p className="small muted">Already registered? <Link to="/login">Sign in</Link></p>
+          <p className="small muted">Already registered? <Link to="/login">Sign in</Link> · <Link to="/recover-account">Recover account</Link></p>
         </form>
       )}
 
@@ -153,7 +151,7 @@ export default function Onboarding() {
       {stage === 'PASSWORD' && verified && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); submitPassword(); }}>
           <div><h2>{verified.business.accountName}</h2><p className="muted">Account verified. These details are held on the Bank's core banking record and cannot be edited here.</p></div>
-          {verified.alreadyRegistered && <Alert tone="info" title="Recover the existing demo account">This synthetic business is already registered. Because you just verified its demo Google Authenticator code, you can securely reset the demo password here and clear the existing login lock. This option is not available for real customer accounts.</Alert>}
+          {verified.alreadyRegistered && <Alert tone="info" title="Already registered">Your business account already exists. <Link to="/recover-account">Recover your account</Link> or <Link to="/login">sign in</Link>. Registration does not reset an existing password.</Alert>}
           <div className="panel"><div className="panel-body">
             <KV items={[
               ['Account name', <strong key="n">{verified.business.accountName}</strong>],
@@ -168,7 +166,7 @@ export default function Onboarding() {
             <Alert tone="warn" title="No company e-mail on record">The Bank does not hold a company e-mail address for this account. Ask your relationship manager or branch to update it, then start again.</Alert>
           ) : (
             <>
-              <h3>{verified.alreadyRegistered ? 'Reset your demo password' : 'Create your Credit360 account'}</h3>
+              <h3>Create your Credit360 account</h3>
               <TextInput label="Username (company e-mail on the Bank's record)" value={verified.username} readOnly hint="You will sign in with this e-mail address." />
               <TextInput label="Password" type="password" autoComplete="new-password" required value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} />
               {verified.passwordPolicy && (
@@ -177,16 +175,16 @@ export default function Onboarding() {
                 </ul>
               )}
               <TextInput label="Confirm password" type="password" autoComplete="new-password" required value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
-              {!verified.alreadyRegistered && verified.terms ? (
+              {verified.terms ? (
                 <>
                   <Field label={`Terms and conditions (version ${verified.terms.version})`}>{() => <div className="panel small" style={{ maxHeight: 140, overflowY: 'auto', padding: 12 }} tabIndex={0}>{verified.terms!.termsText}</div>}</Field>
                   <Check label="I have read and accept the terms and conditions, and I am authorised to act for this business." checked={pw.acceptTerms} onChange={(e) => setPw({ ...pw, acceptTerms: e.target.checked })} />
                   <Field label="Data privacy terms">{() => <div className="panel small" style={{ maxHeight: 140, overflowY: 'auto', padding: 12 }} tabIndex={0}>{verified.terms!.privacyText}</div>}</Field>
                   <Check label="I accept the data privacy terms (NDPA 2023)." checked={pw.privacyConsent} onChange={(e) => setPw({ ...pw, privacyConsent: e.target.checked })} />
                 </>
-              ) : !verified.alreadyRegistered ? <Alert tone="warn">The terms are temporarily unavailable. Please try again shortly.</Alert> : null}
+              ) : <Alert tone="warn">The terms are temporarily unavailable. Please try again shortly.</Alert>
               <ErrorAlert error={complete.error} />
-              <Button type="submit" variant="primary" size="lg" loading={complete.loading} disabled={(!verified.alreadyRegistered && (!verified.terms || !pw.acceptTerms || !pw.privacyConsent)) || !pw.password || !pw.confirm}>{verified.alreadyRegistered ? 'Reset password and open dashboard' : 'Create account'}</Button>
+              <Button type="submit" variant="primary" size="lg" loading={complete.loading} disabled={verified.alreadyRegistered || !verified.terms || !pw.acceptTerms || !pw.privacyConsent || !pw.password || !pw.confirm}>Create account</Button>
             </>
           )}
         </form>
