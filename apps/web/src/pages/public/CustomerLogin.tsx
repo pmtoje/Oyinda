@@ -14,7 +14,7 @@ export default function CustomerLogin() {
   const { refresh } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [challenge, setChallenge] = useState<{ challengeId: string; otpSentTo: string; method?: 'SMS' | 'TOTP' | 'TOTP_ENROL'; enrolment?: { uri: string } } | null>(null);
+  const [challenge, setChallenge] = useState<{ challengeId: string; otpSentTo: string; method?: 'SMS' | 'TOTP' | 'TOTP_ENROL'; enrolment?: { uri: string }; authenticatorLabel?: string } | null>(null);
   const [code, setCode] = useState('');
   const qr = useMemo(() => {
     if (challenge?.method !== 'TOTP_ENROL' || !challenge.enrolment?.uri) return null;
@@ -48,7 +48,7 @@ export default function CustomerLogin() {
         </form>
       ) : (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify.run(); }}>
-          <div><h2>{challenge.method === 'TOTP_ENROL' ? 'Set up your Google Authenticator' : 'Enter your verification code'}</h2><p className="muted">{challenge.method === 'SMS' ? <>We sent a 6-digit code to <strong>{challenge.otpSentTo}</strong>.</> : challenge.method === 'TOTP_ENROL' ? 'This is your one-time setup. Scan your unique QR code with Google Authenticator, then enter the generated six-digit code. Keep the entry in your app for future sign-ins.' : 'Enter the current six-digit code from your existing Google Authenticator entry. You do not need to scan again.'}</p></div>
+          <div><h2>{challenge.method === 'TOTP_ENROL' ? 'Set up your Google Authenticator' : 'Enter your verification code'}</h2><p className="muted">{challenge.method === 'SMS' ? <>We sent a 6-digit code to <strong>{challenge.otpSentTo}</strong>.</> : challenge.method === 'TOTP_ENROL' ? `This is your one-time setup. Scan your unique QR code. Google Authenticator will automatically label it ${challenge.authenticatorLabel ?? 'Credit360 Customer'}. Enter the generated six-digit code and keep the entry for future sign-ins.` : `Find ${challenge.authenticatorLabel ?? 'your Credit360 customer account'} in Google Authenticator and enter its current six-digit code. You do not need to scan again; the QR is hidden after enrolment to keep your account secure.`}</p></div>
           {qr && (
             <div className="panel"><div className="panel-body" style={{ display: 'grid', justifyItems: 'center', gap: 12 }}>
               <div style={{ padding: 12, background: '#fff', borderRadius: 12 }}>
