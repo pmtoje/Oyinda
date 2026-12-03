@@ -88,6 +88,11 @@ export async function identityRoutes(app: FastifyInstance) {
     if (!body.contact) {
       throw unprocessable('CONTACT_REQUIRED', 'Enter the phone number or email registered for this demo account. If you cannot see that field, refresh the onboarding page.');
     }
+    // Temporary operational hold: prevent any new SMS onboarding OTPs,
+    // including clients using a cached/older version of the web application.
+    if (body.channel === 'SMS') {
+      throw unprocessable('SMS_VERIFICATION_PAUSED', 'SMS verification is temporarily unavailable. Select Google Authenticator for the demo account or email verification.');
+    }
     const isDemoAuthenticator = body.channel === 'AUTHENTICATOR';
     if (isDemoAuthenticator && (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || body.accountNumber !== '0100000001')) {
       throw unprocessable('AUTHENTICATOR_UNAVAILABLE', 'Authenticator onboarding is enabled only for the synthetic demo customer, not for real bank accounts.');
@@ -172,6 +177,7 @@ export async function identityRoutes(app: FastifyInstance) {
     const j = await loadJourney(req);
     if (j.step !== 'ACCOUNT_VERIFIED') throw conflict('STEP', 'This step is already complete.');
     const cba = j.cba_snapshot;
+    if (cba.onboardingChannel === 'SMS') throw unprocessable('SMS_VERIFICATION_PAUSED', 'SMS verification is temporarily unavailable. Start again and choose another method.');
     if (cba.onboardingChannel === 'AUTHENTICATOR') throw unprocessable('AUTHENTICATOR_NO_RESEND', 'Authenticator codes are generated in the app. Scan the QR code or restart onboarding.');
     const otp = await tx(async (c) => {
       const o = await sendOnboardingOtp(c, cba, j.account_number_hash, req.ip, cba.onboardingChannel === 'EMAIL' ? 'EMAIL' : 'SMS');
