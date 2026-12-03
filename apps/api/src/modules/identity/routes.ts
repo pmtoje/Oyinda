@@ -21,7 +21,7 @@ import { recordStep } from '../analytics/journey.js';
 /** Demo presentation override only: approved production policy remains immutable. */
 function demoCustomerPasswordPolicy(policy: PasswordPolicy | undefined | null): PasswordPolicy | null {
   if (!policy) return null;
-  return env().APP_ENV === 'production' ? policy : { ...policy, disallowPersonalInfo: false };
+  return env().APP_ENV === 'production' ? policy : { ...policy, minLength: 8, requireUpper: true, requireLower: false, requireDigit: true, requireSymbol: true, disallowPersonalInfo: false };
 }
 
 const ONB_COOKIE = 'gz_onb';
