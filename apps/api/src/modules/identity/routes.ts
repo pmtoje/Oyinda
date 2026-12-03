@@ -127,7 +127,7 @@ export async function identityRoutes(app: FastifyInstance) {
       // of the bank account; it only tests possession of a freshly enrolled TOTP.
       const secret = isDemoAuthenticator ? newTotpSecret() : null;
       const otp = isDemoAuthenticator
-        ? await issueOtp(c, { purpose: 'ONBOARDING', subjectKey: acctKey, channel: 'SMS', destinationMasked: 'DEMO AUTHENTICATOR', ip: req.ip })
+        ? await issueOtp(c, { purpose: 'ONBOARDING', subjectKey: `${acctKey}:DEMO_AUTHENTICATOR`, channel: 'SMS', destinationMasked: 'DEMO AUTHENTICATOR', ip: req.ip })
         : await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel);
       const token = randomToken();
       await q(c, `UPDATE onboarding_journey SET step='ABANDONED' WHERE account_number_hash=$1 AND step NOT IN ('COMPLETED','ABANDONED')`, [acctKey]);
@@ -200,7 +200,7 @@ export async function identityRoutes(app: FastifyInstance) {
             if (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || j.cba_customer_id !== 'DEMO-CIF-100001') {
               throw forbidden('Authenticator demo verification cannot be used with real bank customers.');
             }
-            const challenge = await maybe<any>(c, "SELECT * FROM otp_challenge WHERE id=$1 AND purpose='ONBOARDING' AND subject_key=$2 FOR UPDATE", [j.otp_challenge_id, j.account_number_hash]);
+            const challenge = await maybe<any>(c, "SELECT * FROM otp_challenge WHERE id=$1 AND purpose='ONBOARDING' AND subject_key=$2 FOR UPDATE", [j.otp_challenge_id, `${j.account_number_hash}:DEMO_AUTHENTICATOR`]);
             if (!challenge) return { ok: false as const, reason: 'NOT_FOUND' as const };
             if (challenge.consumed_at) return { ok: false as const, reason: 'USED' as const };
             if (challenge.invalidated_at || new Date(challenge.expires_at).getTime() < Date.now()) return { ok: false as const, reason: 'EXPIRED' as const };
