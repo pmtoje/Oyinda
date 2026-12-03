@@ -164,7 +164,6 @@ export default function Onboarding() {
               {verified.passwordPolicy && (
                 <ul className="checklist small" aria-label="Password requirements">
                   {unmet(verified.passwordPolicy, '').map((rule) => <li key={rule} className={issues.includes(rule) ? '' : 'ok'}>{rule}</li>)}
-                  {verified.passwordPolicy.disallowPersonalInfo && <li>Must not contain your name or e-mail address</li>}
                 </ul>
               )}
               <TextInput label="Confirm password" type="password" autoComplete="new-password" required value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
