@@ -433,7 +433,7 @@ export async function identityRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
   app.post('/api/auth/customer/login/start', { config: AUTH_LIMIT }, async (req, reply) => {
     const body = parse(z.object({ email: z.email().max(200).transform((s) => s.toLowerCase()), password: z.string().min(1).max(256) }), req.body);
-    const user = await maybe<any>(db, `SELECT u.*, c.status AS customer_status FROM customer_user u JOIN customer c ON c.id=u.customer_id WHERE lower(u.email)=$1`, [body.email]);
+    const user = await maybe<any>(db, `SELECT u.*, c.status AS customer_status, c.is_demo AS is_demo FROM customer_user u JOIN customer c ON c.id=u.customer_id WHERE lower(u.email)=$1`, [body.email]);
     const policy = ((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload ?? { maxFailedAttempts: 5, lockMinutes: 30 }) as any;
     const generic = () => unauthorized('The e-mail address or password is incorrect.');
     if (user?.locked_until && new Date(user.locked_until) > new Date()) throw new AppError(423, 'ACCOUNT_LOCKED', `Too many failed attempts. Your sign-in is locked for ${policy.lockMinutes} minutes.`);
@@ -450,7 +450,7 @@ export async function identityRoutes(app: FastifyInstance) {
     }
     if (user.customer_status === 'SUSPENDED') throw forbidden('Access to Credit360 for this business has been suspended. Please contact your relationship manager.');
     await q(db, 'UPDATE customer_user SET failed_password_count=0 WHERE id=$1', [user.id]);
-    const isSyntheticDemo = env().APP_ENV !== 'production' && integrations().cba.mode === 'MOCK' && user.email === 'treasury@abc-manufacturing.demo';
+    const isSyntheticDemo = env().APP_ENV !== 'production' && integrations().cba.mode === 'MOCK' && user.is_demo === true;
     // Existing customer authenticators always take precedence. For an un-enrolled
     // synthetic demo customer only, offer one-time TOTP setup after a valid password.
     // Real customers keep the bank-verified SMS step until an approved enrolment path exists.
