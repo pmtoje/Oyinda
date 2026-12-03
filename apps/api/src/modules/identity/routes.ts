@@ -79,13 +79,17 @@ export async function identityRoutes(app: FastifyInstance) {
       accountNumber,
       fullName: z.string().trim().min(3, 'Enter your full name.').max(120),
       roleInCompany: z.string().trim().min(2, 'Enter your role in the company.').max(80),
-      channel: z.enum(['SMS', 'EMAIL']).default('SMS'),
+      channel: z.enum(['SMS', 'EMAIL', 'AUTHENTICATOR']).default('SMS'),
       // Older cached onboarding pages may omit contact; return a useful API error
       // instead of a generic Zod "expected string, received undefined".
       contact: z.string().trim().min(3).max(254).optional(),
     }), req.body);
     if (!body.contact) {
       throw unprocessable('CONTACT_REQUIRED', 'Enter the phone number or email registered for this demo account. If you cannot see that field, refresh the onboarding page.');
+    }
+    const isDemoAuthenticator = body.channel === 'AUTHENTICATOR';
+    if (isDemoAuthenticator && (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || body.accountNumber !== '0100000001')) {
+      throw unprocessable('AUTHENTICATOR_UNAVAILABLE', 'Authenticator onboarding is enabled only for the synthetic demo customer, not for real bank accounts.');
     }
     const actor = actorOf(req);
     const acctKey = hmac(body.accountNumber, 'account');
@@ -104,32 +108,43 @@ export async function identityRoutes(app: FastifyInstance) {
     }
     // User-entered contact information must NEVER change the registered OTP destination.
     // The contact confirms possession of bank-held details; dispatch uses only CBA data.
-    const contact = body.channel === 'SMS' ? body.contact.replace(/[\s()-]/g, '') : body.contact.toLowerCase();
-    const registered = String(verifiedDestination(cba, body.channel) ?? '').trim();
-    const expected = body.channel === 'SMS' ? registered.replace(/[\s()-]/g, '') : registered.toLowerCase();
+    const usePhone = body.channel === 'SMS' || isDemoAuthenticator;
+    const contact = usePhone ? body.contact.replace(/[\s()-]/g, '') : body.contact.toLowerCase();
+    const registered = String(usePhone ? cba.registeredPhone : cba.registeredEmail ?? '').trim();
+    const expected = usePhone ? registered.replace(/[\s()-]/g, '') : registered.toLowerCase();
     if (!expected || contact !== expected) {
       await audit(db, actor, { action: 'ONBOARDING_CONTACT_MISMATCH', entityType: 'onboarding', outcome: 'FAILURE', metadata: { channel: body.channel, account: maskAccount(body.accountNumber) } });
       throw unprocessable('CONTACT_NOT_VERIFIED', 'The contact details do not match the Bank record. Confirm the registered phone or e-mail with your relationship manager.');
     }
     const out = await tx(async (c) => {
-      const otp = await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel);
+      // The authenticator flow is synthetic demo-only. It does not prove ownership
+      // of the bank account; it only tests possession of a freshly enrolled TOTP.
+      const secret = isDemoAuthenticator ? newTotpSecret() : null;
+      const otp = isDemoAuthenticator
+        ? await issueOtp(c, { purpose: 'ONBOARDING', subjectKey: acctKey, channel: 'SMS', destinationMasked: 'DEMO AUTHENTICATOR', ip: req.ip })
+        : await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel);
       const token = randomToken();
       await q(c, `UPDATE onboarding_journey SET step='ABANDONED' WHERE account_number_hash=$1 AND step NOT IN ('COMPLETED','ABANDONED')`, [acctKey]);
       const j = await one<{ id: string }>(
         c,
         `INSERT INTO onboarding_journey(token_hash, account_number_hash, cba_customer_id, step, otp_challenge_id, cba_snapshot, ip, expires_at, applicant_name, applicant_role)
          VALUES ($1,$2,$3,'ACCOUNT_VERIFIED',$4,$5,$6, now() + interval '30 minutes', $7, $8) RETURNING id`,
-        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify({ ...cba, onboardingChannel: body.channel }), req.ip, body.fullName, body.roleInCompany],
+        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify({ ...cba, onboardingChannel: body.channel, ...(secret ? { demoTotpSecretEnc: encryptField(secret) } : {}) }), req.ip, body.fullName, body.roleInCompany],
       );
       await recordStep(c, 'ONBOARDING', j.id, null, 'ACCOUNT', 'COMPLETED');
       await recordStep(c, 'ONBOARDING', j.id, null, 'OTP', 'ENTERED');
       await audit(c, actor, { action: 'OTP_ISSUED', entityType: 'onboarding_journey', entityId: j.id, metadata: { purpose: 'ONBOARDING', channels: [body.channel] } });
-      return { token, otp };
+      return { token, otp, enrolment: secret ? { uri: otpauthUri(secret, 'Demo ABC Manufacturing'), secret } : null };
     });
-    await deliverOnboardingOtp(cba, out.otp.code, body.channel);
+    if (!isDemoAuthenticator) await deliverOnboardingOtp(cba, out.otp.code, body.channel);
     reply.setCookie(ONB_COOKIE, out.token, cookieOpts(1800));
-    // SWR technology control 2: the name enquiry is generic — the account name is shown only after the OTP proves control.
-    return ok(reply, { message: GENERIC_START, otpSentTo: sentTo(cba, body.channel), expiresInSeconds: env().OTP_TTL_SECONDS });
+    // The setup URI is returned only for a short-lived demo-only onboarding session.
+    return ok(reply, {
+      message: isDemoAuthenticator ? 'DEMO ONLY: Scan the QR code and enter its authenticator code to test onboarding. This is not bank identity verification.' : GENERIC_START,
+      otpSentTo: isDemoAuthenticator ? { channel: 'AUTHENTICATOR', phone: null, email: null } : sentTo(cba, body.channel as OnboardingChannel),
+      ...(out.enrolment ? { enrolment: out.enrolment } : {}),
+      expiresInSeconds: env().OTP_TTL_SECONDS,
+    });
   });
 
   async function loadJourney(req: FastifyRequest) {
@@ -144,6 +159,7 @@ export async function identityRoutes(app: FastifyInstance) {
     const j = await loadJourney(req);
     if (j.step !== 'ACCOUNT_VERIFIED') throw conflict('STEP', 'This step is already complete.');
     const cba = j.cba_snapshot;
+    if (cba.onboardingChannel === 'AUTHENTICATOR') throw unprocessable('AUTHENTICATOR_NO_RESEND', 'Authenticator codes are generated in the app. Scan the QR code or restart onboarding.');
     const otp = await tx(async (c) => {
       const o = await sendOnboardingOtp(c, cba, j.account_number_hash, req.ip, cba.onboardingChannel === 'EMAIL' ? 'EMAIL' : 'SMS');
       await q(c, 'UPDATE onboarding_journey SET otp_challenge_id=$2 WHERE id=$1', [j.id, o.challengeId]);
@@ -160,7 +176,27 @@ export async function identityRoutes(app: FastifyInstance) {
     const j = await loadJourney(req);
     if (j.step !== 'ACCOUNT_VERIFIED') throw conflict('STEP', 'This step is already complete.');
     const res = await tx(async (c) => {
-      const r = await verifyOtp(c, { challengeId: j.otp_challenge_id, purpose: 'ONBOARDING', subjectKey: j.account_number_hash, code: body.code });
+      const r = j.cba_snapshot.onboardingChannel === 'AUTHENTICATOR'
+        ? await (async () => {
+            if (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || j.cba_customer_id !== 'DEMO-CIF-100001') {
+              throw forbidden('Authenticator demo verification cannot be used with real bank customers.');
+            }
+            const challenge = await maybe<any>(c, "SELECT * FROM otp_challenge WHERE id=$1 AND purpose='ONBOARDING' AND subject_key=$2 FOR UPDATE", [j.otp_challenge_id, j.account_number_hash]);
+            if (!challenge) return { ok: false as const, reason: 'NOT_FOUND' as const };
+            if (challenge.consumed_at) return { ok: false as const, reason: 'USED' as const };
+            if (challenge.invalidated_at || new Date(challenge.expires_at).getTime() < Date.now()) return { ok: false as const, reason: 'EXPIRED' as const };
+            if (challenge.attempts >= challenge.max_attempts) return { ok: false as const, reason: 'LOCKED' as const };
+            const enc = j.cba_snapshot.demoTotpSecretEnc;
+            if (typeof enc !== 'string') throw unprocessable('AUTHENTICATOR_NOT_READY', 'Restart demo onboarding to enrol your authenticator.');
+            const step = verifyTotp(decryptField(enc), body.code, null);
+            if (step === null) {
+              await q(c, 'UPDATE otp_challenge SET attempts=attempts+1, invalidated_at=CASE WHEN attempts+1 >= max_attempts THEN now() ELSE NULL END WHERE id=$1', [challenge.id]);
+              return { ok: false as const, reason: challenge.attempts + 1 >= challenge.max_attempts ? 'LOCKED' as const : 'INVALID' as const };
+            }
+            await q(c, 'UPDATE otp_challenge SET consumed_at=now(), attempts=attempts+1 WHERE id=$1', [challenge.id]);
+            return { ok: true as const, subjectKey: j.account_number_hash };
+          })()
+        : await verifyOtp(c, { challengeId: j.otp_challenge_id, purpose: 'ONBOARDING', subjectKey: j.account_number_hash, code: body.code });
       await audit(c, actorOf(req), { action: r.ok ? 'OTP_VERIFIED' : 'OTP_FAILED', entityType: 'onboarding_journey', entityId: j.id, outcome: r.ok ? 'SUCCESS' : 'FAILURE', metadata: r.ok ? undefined : { reason: r.reason } });
       await q(c, `INSERT INTO auth_attempt(subject_key, kind, ip, success) VALUES ($1,'ONBOARDING_OTP',$2,$3)`, [j.account_number_hash, req.ip, r.ok]);
       if (r.ok) {
