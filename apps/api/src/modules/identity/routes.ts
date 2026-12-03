@@ -87,6 +87,7 @@ export async function identityRoutes(app: FastifyInstance) {
       fullName: z.string().trim().min(3, 'Enter your full name.').max(120),
       roleInCompany: z.string().trim().min(2, 'Enter your role in the company.').max(80),
       channel: z.enum(['SMS', 'EMAIL', 'AUTHENTICATOR']).default('SMS'),
+      intent: z.enum(['REGISTER', 'RECOVER']).default('REGISTER'),
       // Older cached onboarding pages may omit contact; return a useful API error
       // instead of a generic Zod "expected string, received undefined".
       contact: z.string().trim().min(3).max(254).optional(),
@@ -100,6 +101,9 @@ export async function identityRoutes(app: FastifyInstance) {
       throw unprocessable('SMS_VERIFICATION_PAUSED', 'SMS verification is temporarily unavailable. Select Google Authenticator for the demo account or email verification.');
     }
     const isDemoAuthenticator = body.channel === 'AUTHENTICATOR';
+    if (body.intent === 'RECOVER' && (!isDemoAuthenticator || env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || body.accountNumber !== '0100000001')) {
+      throw unprocessable('RECOVERY_UNAVAILABLE', 'This recovery method is available only for the synthetic demo account using Google Authenticator.');
+    }
     if (isDemoAuthenticator && (env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || body.accountNumber !== '0100000001')) {
       throw unprocessable('AUTHENTICATOR_UNAVAILABLE', 'Authenticator onboarding is enabled only for the synthetic demo customer, not for real bank accounts.');
     }
@@ -128,6 +132,14 @@ export async function identityRoutes(app: FastifyInstance) {
       await audit(db, actor, { action: 'ONBOARDING_CONTACT_MISMATCH', entityType: 'onboarding', outcome: 'FAILURE', metadata: { channel: body.channel, account: maskAccount(body.accountNumber) } });
       throw unprocessable('CONTACT_NOT_VERIFIED', 'The contact details do not match the Bank record. Confirm the registered phone or e-mail with your relationship manager.');
     }
+    // Separate registration from recovery before creating an OTP challenge.
+    const existingUser = await maybe(db, 'SELECT u.id FROM customer_user u JOIN customer cu ON cu.id=u.customer_id WHERE cu.cba_customer_id=$1', [cba.cbaCustomerId]);
+    if (body.intent === 'REGISTER' && existingUser) {
+      throw conflict('ALREADY_REGISTERED', 'This account is already registered. Sign in, or use the separate Recover account page.');
+    }
+    if (body.intent === 'RECOVER' && !existingUser) {
+      throw unprocessable('RECOVERY_NOT_FOUND', 'This synthetic demo account has not yet been registered.');
+    }
     const out = await tx(async (c) => {
       // The authenticator flow is synthetic demo-only. It does not prove ownership
       // of the bank account; it only tests possession of a freshly enrolled TOTP.
@@ -141,7 +153,7 @@ export async function identityRoutes(app: FastifyInstance) {
         c,
         `INSERT INTO onboarding_journey(token_hash, account_number_hash, cba_customer_id, step, otp_challenge_id, cba_snapshot, ip, expires_at, applicant_name, applicant_role)
          VALUES ($1,$2,$3,'ACCOUNT_VERIFIED',$4,$5,$6, now() + interval '30 minutes', $7, $8) RETURNING id`,
-        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify({ ...cba, onboardingChannel: body.channel, ...(secret ? { demoTotpSecretEnc: encryptField(secret) } : {}) }), req.ip, body.fullName, body.roleInCompany],
+        [hmac(token, 'onboarding'), acctKey, cba.cbaCustomerId, otp.challengeId, JSON.stringify({ ...cba, onboardingChannel: body.channel, onboardingIntent: body.intent, ...(secret ? { demoTotpSecretEnc: encryptField(secret) } : {}) }), req.ip, body.fullName, body.roleInCompany],
       );
       await recordStep(c, 'ONBOARDING', j.id, null, 'ACCOUNT', 'COMPLETED');
       await recordStep(c, 'ONBOARDING', j.id, null, 'OTP', 'ENTERED');
@@ -269,7 +281,7 @@ export async function identityRoutes(app: FastifyInstance) {
     }
     const body = parse(z.object({ password: z.string().min(1).max(256) }), req.body);
     const j = await loadJourney(req);
-    if (j.step !== 'OTP_VERIFIED' || j.cba_customer_id !== 'DEMO-CIF-100001' || j.cba_snapshot?.onboardingChannel !== 'AUTHENTICATOR') {
+    if (j.step !== 'OTP_VERIFIED' || j.cba_customer_id !== 'DEMO-CIF-100001' || j.cba_snapshot?.onboardingChannel !== 'AUTHENTICATOR' || j.cba_snapshot?.onboardingIntent !== 'RECOVER') {
       throw forbidden('Complete Google Authenticator verification for the synthetic demo account before recovering its password.');
     }
     const policy = demoCustomerPasswordPolicy((await getActive(db, 'password_policy', 'CUSTOMER_PORTAL'))?.payload as PasswordPolicy | undefined);
@@ -306,6 +318,7 @@ export async function identityRoutes(app: FastifyInstance) {
     );
     const j = await loadJourney(req);
     if (j.step !== 'OTP_VERIFIED') throw conflict('STEP', 'Verify your account first.');
+    if (j.cba_snapshot?.onboardingIntent === 'RECOVER') throw conflict('RECOVERY_JOURNEY', 'Use the account recovery page to reset your demo password.');
     const terms = await getActive(db, 'legal_terms', 'CUSTOMER_PORTAL');
     if (!terms || terms.payload.version !== body.termsVersion) throw conflict('TERMS_CHANGED', 'The terms have been updated. Please review the current version.');
     const cba = j.cba_snapshot;
