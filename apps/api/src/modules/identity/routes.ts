@@ -325,10 +325,18 @@ export async function identityRoutes(app: FastifyInstance) {
       await audit(c, { ...actor, type: 'CUSTOMER', id: user.id, label: user.full_name }, { action: 'CUSTOMER_USER_REGISTERED', entityType: 'customer_user', entityId: user.id, customerId: customer.id, metadata: { termsVersion: body.termsVersion, privacyConsent: true, role: user.portal_role } });
       return { session, user, link };
     });
-    await sendWelcomeEmail(result.user, result.link);
+    // Registration is committed. An email provider failure must never turn a
+    // successful account creation into a misleading 500 / invitation to retry.
+    let welcomeEmailSent = false;
+    try {
+      await sendWelcomeEmail(result.user, result.link);
+      welcomeEmailSent = true;
+    } catch (error) {
+      req.log.warn({ reason: 'welcome_email_unavailable' }, 'Customer created; welcome email could not be dispatched');
+    }
     reply.clearCookie(ONB_COOKIE, { path: '/' });
     setSessionCookie(reply, result.session.token);
-    return ok(reply, { csrfToken: result.session.csrfToken, username: result.user.email, welcomeEmailSentTo: maskEmail(result.user.email) }, 201);
+    return ok(reply, { csrfToken: result.session.csrfToken, username: result.user.email, welcomeEmailSentTo: maskEmail(result.user.email), welcomeEmailSent }, 201);
   });
 
   // ---------------------------------------------------------------------------
