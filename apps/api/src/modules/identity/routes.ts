@@ -450,10 +450,28 @@ export async function identityRoutes(app: FastifyInstance) {
     }
     if (user.customer_status === 'SUSPENDED') throw forbidden('Access to Credit360 for this business has been suspended. Please contact your relationship manager.');
     await q(db, 'UPDATE customer_user SET failed_password_count=0 WHERE id=$1', [user.id]);
+    const isSyntheticDemo = env().APP_ENV !== 'production' && integrations().cba.mode === 'MOCK' && user.email === 'treasury@abc-manufacturing.demo';
+    // Existing customer authenticators always take precedence. For an un-enrolled
+    // synthetic demo customer only, offer one-time TOTP setup after a valid password.
+    // Real customers keep the bank-verified SMS step until an approved enrolment path exists.
+    if (user.mfa_enrolled_at || isSyntheticDemo) {
+      const setup = await tx(async (c) => {
+        const u = await one<any>(c, 'SELECT mfa_enrolled_at, mfa_pending_secret_enc FROM customer_user WHERE id=$1 FOR UPDATE', [user.id]);
+        if (u.mfa_enrolled_at) return null;
+        const secret = u.mfa_pending_secret_enc ? decryptField(u.mfa_pending_secret_enc) : newTotpSecret();
+        if (!u.mfa_pending_secret_enc) await q(c, 'UPDATE customer_user SET mfa_pending_secret_enc=$2 WHERE id=$1', [user.id, encryptField(secret)]);
+        return { uri: otpauthUri(secret, user.email) };
+      });
+      // Challenge proves that the password was accepted; it is consumed only
+      // after successful TOTP, and never returned as an authentication session.
+      const otp = await issueOtp(db, { purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), channel: 'EMAIL', destinationMasked: 'GOOGLE_AUTHENTICATOR', ip: req.ip });
+      await audit(db, actorOf(req), { action: 'CUSTOMER_TOTP_CHALLENGE', entityType: 'customer_user', entityId: user.id, customerId: user.customer_id, metadata: { enrolling: !!setup } });
+      return ok(reply, { challengeId: otp.challengeId, otpSentTo: 'your authenticator app', method: setup ? 'TOTP_ENROL' : 'TOTP', ...(setup ? { enrolment: setup } : {}) });
+    }
     const otp = await issueOtp(db, { purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), channel: 'SMS', destinationMasked: maskPhone(user.phone), ip: req.ip });
     await dispatchOtp('SMS', user.phone, otp.code, 'sign-in');
     await audit(db, actorOf(req), { action: 'OTP_ISSUED', entityType: 'customer_user', entityId: user.id, customerId: user.customer_id, metadata: { purpose: 'LOGIN' } });
-    return ok(reply, { challengeId: otp.challengeId, otpSentTo: maskPhone(user.phone) });
+    return ok(reply, { challengeId: otp.challengeId, otpSentTo: maskPhone(user.phone), method: 'SMS' });
   });
 
   app.post('/api/auth/customer/login/verify', { config: AUTH_LIMIT }, async (req, reply) => {
@@ -463,8 +481,33 @@ export async function identityRoutes(app: FastifyInstance) {
       if (!user || user.status !== 'ACTIVE') return { error: 'INVALID' as const };
       if (user.customer_status === 'SUSPENDED') return { error: 'SUSPENDED' as const };
       if (user.locked_until && new Date(user.locked_until) > new Date()) return { error: 'LOCKED_ACCOUNT' as const };
-      // The challenge is only ever issued after a correct password, and is bound to this e-mail.
-      const r = await verifyOtp(c, { challengeId: body.challengeId, purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), code: body.code });
+      // Challenge is created only after a correct password and is bound to this
+      // email. TOTP enrolment secrets are private to one customer_user record.
+      const challenge = await maybe<any>(c, 'SELECT * FROM otp_challenge WHERE id=$1 AND purpose=\'LOGIN\' FOR UPDATE', [body.challengeId]);
+      const isTotp = challenge?.destination_masked === 'GOOGLE_AUTHENTICATOR';
+      let r: { ok: true; subjectKey: string } | { ok: false; reason: keyof typeof OTP_MESSAGES };
+      if (isTotp) {
+        if (challenge.subject_key !== hmac(body.email, 'login')) r = { ok: false, reason: 'NOT_FOUND' };
+        else if (challenge.consumed_at) r = { ok: false, reason: 'USED' };
+        else if (challenge.invalidated_at || new Date(challenge.expires_at) < new Date()) r = { ok: false, reason: 'EXPIRED' };
+        else if (challenge.attempts >= challenge.max_attempts) r = { ok: false, reason: 'LOCKED' };
+        else {
+          const enrolling = !user.mfa_enrolled_at;
+          const encrypted = enrolling ? user.mfa_pending_secret_enc : user.mfa_secret_enc;
+          const step = encrypted ? verifyTotp(decryptField(encrypted), body.code, user.mfa_last_step === null ? null : Number(user.mfa_last_step)) : null;
+          if (step === null) {
+            await q(c, 'UPDATE otp_challenge SET attempts=attempts+1, invalidated_at=CASE WHEN attempts+1>=max_attempts THEN now() ELSE NULL END WHERE id=$1', [challenge.id]);
+            r = { ok: false, reason: 'INVALID' };
+          } else {
+            await q(c, 'UPDATE otp_challenge SET consumed_at=now(), attempts=attempts+1 WHERE id=$1', [challenge.id]);
+            if (enrolling) await q(c, 'UPDATE customer_user SET mfa_secret_enc=mfa_pending_secret_enc, mfa_pending_secret_enc=NULL, mfa_enrolled_at=now() WHERE id=$1', [user.id]);
+            await q(c, 'UPDATE customer_user SET mfa_last_step=$2 WHERE id=$1', [user.id, step]);
+            r = { ok: true, subjectKey: challenge.subject_key };
+          }
+        }
+      } else {
+        r = await verifyOtp(c, { challengeId: body.challengeId, purpose: 'LOGIN', subjectKey: hmac(body.email, 'login'), code: body.code });
+      }
       await q(c, `INSERT INTO auth_attempt(subject_key, kind, ip, success) VALUES ($1,'CUSTOMER_LOGIN',$2,$3)`, [hmac(body.email, 'login'), req.ip, r.ok]);
       if (!r.ok) {
         const failed = user.failed_otp_count + 1;
