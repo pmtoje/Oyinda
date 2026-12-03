@@ -31,7 +31,8 @@ export default function App() {
       </Route>
 
       <Route path="/work" element={<WorkShell />}>
-        <Route index element={L(() => import('./pages/work/Tasks'))} />
+        <Route index element={L(() => import('./pages/work/Dashboard'))} />
+        <Route path="tasks" element={L(() => import('./pages/work/Tasks'))} />
         <Route path="queue" element={L(() => import('./pages/work/Tasks'))} />
         <Route path="tasks/:taskId" element={L(() => import('./pages/work/TaskRedirect'))} />
         <Route path="facilities" element={L(() => import('./pages/work/Facilities'))} />
