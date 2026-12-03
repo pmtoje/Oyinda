@@ -45,7 +45,7 @@ export default function Onboarding() {
   const [verified, setVerified] = useState<Verified | null>(null);
   const [pw, setPw] = useState({ password: '', confirm: '', acceptTerms: false, privacyConsent: false });
   const [popup, setPopup] = useState<string[] | null>(null);
-  const [done, setDone] = useState<{ username: string; welcomeEmailSentTo: string } | null>(null);
+  const [done, setDone] = useState<{ username: string; welcomeEmailSentTo: string; welcomeEmailSent?: boolean } | null>(null);
 
   const start = useAction(async () => { const r = await api.post('/api/onboarding/start', form); setSentTo(r.otpSentTo); setTotpSetup(r.enrolment ?? null); setCode(''); setStage('OTP'); });
   const resend = () => api.post('/api/onboarding/resend-otp').then((r: any) => setSentTo(r.otpSentTo));
@@ -58,9 +58,11 @@ export default function Onboarding() {
   });
   const complete = useAction(async () => {
     try {
-      setDone(await api.post('/api/onboarding/complete', { password: pw.password, acceptTerms: pw.acceptTerms, privacyConsent: pw.privacyConsent, termsVersion: verified!.terms?.version ?? '' }));
-      await refresh();
+      const result = await api.post('/api/onboarding/complete', { password: pw.password, acceptTerms: pw.acceptTerms, privacyConsent: pw.privacyConsent, termsVersion: verified!.terms?.version ?? '' });
+      setDone(result);
       setStage('DONE');
+      // Registration already succeeded. Session refresh failure must not replace the welcome screen.
+      try { await refresh(); } catch { /* user can sign in again if session is unavailable */ }
     } catch (e: any) {
       if (e?.code === 'PASSWORD_POLICY') { setPopup(e.details?.unmet ?? [e.message]); return; }
       throw e;
@@ -149,7 +151,7 @@ export default function Onboarding() {
       {stage === 'PASSWORD' && verified && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); submitPassword(); }}>
           <div><h2>{verified.business.accountName}</h2><p className="muted">Account verified. These details are held on the Bank's core banking record and cannot be edited here.</p></div>
-          {verified.alreadyRegistered && <Alert tone="info" title="This business is already registered on Credit360">Sign in with the company e-mail address. <Link to="/login">Go to sign in</Link></Alert>}
+          {verified.alreadyRegistered && <Alert tone="info" title="This business is already registered on Credit360">The demo account already exists. Its username is <strong>{verified.username}</strong>. Use the password set when it was originally registered. <Link to="/login">Go to sign in</Link>.</Alert>}
           <div className="panel"><div className="panel-body">
             <KV items={[
               ['Account name', <strong key="n">{verified.business.accountName}</strong>],
@@ -160,7 +162,9 @@ export default function Onboarding() {
               ['Applicant', `${verified.applicant.name} — ${verified.applicant.roleInCompany}`],
             ]} />
           </div></div>
-          {!verified.username ? (
+          {verified.alreadyRegistered ? (
+            <Button variant="primary" size="lg" onClick={() => nav('/login')}>Go to customer sign-in</Button>
+          ) : !verified.username ? (
             <Alert tone="warn" title="No company e-mail on record">The Bank does not hold a company e-mail address for this account. Ask your relationship manager or branch to update it, then start again.</Alert>
           ) : (
             <>
@@ -190,8 +194,10 @@ export default function Onboarding() {
 
       {stage === 'DONE' && done && (
         <div className="stack">
-          <div><h2>Your account is ready</h2><p className="muted">We sent a welcome e-mail to <strong>{done.welcomeEmailSentTo}</strong> with a link to confirm the address. You can start a facility request once it is confirmed.</p></div>
-          <Alert tone="ok" title="Next step">Open your dashboard to review your business details, then confirm your e-mail using the link we sent.</Alert>
+          <div><h2>Your account is ready</h2><p className="muted">Your customer registration is complete. Your username is <strong>{done.username}</strong>.</p></div>
+          {done.welcomeEmailSent
+            ? <Alert tone="ok" title="Welcome message queued">A verification email was accepted by the configured messaging service for <strong>{done.welcomeEmailSentTo}</strong>.</Alert>
+            : <Alert tone="warn" title="Registration succeeded; email unavailable">Your account was created, but a welcome email could not be sent. You do not need to register again. Contact the demo administrator about email verification.</Alert>}
           <Button variant="primary" size="lg" onClick={() => nav('/portal', { replace: true })}>Go to my dashboard</Button>
         </div>
       )}
