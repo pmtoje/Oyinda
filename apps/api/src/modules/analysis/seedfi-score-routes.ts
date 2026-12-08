@@ -113,7 +113,7 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
     let score;
     try {
       score = await requestSeedFiScore(client, {
-        customerId: f.customer_id, firstName: names[0], lastName: names.slice(1).join(' '),
+        customerId: f.customer_id, firstName: names[0]!, lastName: names.slice(1).join(' '),
         bvn: decryptField(p.bvn_enc), dateOfBirth: p.date_of_birth instanceof Date ? p.date_of_birth.toISOString().slice(0,10) : String(p.date_of_birth).slice(0,10),
         phoneNumber: decryptField(consent.phone_enc), gender: consent.gender,
         loanDurationMonths: f.tenor_months ?? undefined,
