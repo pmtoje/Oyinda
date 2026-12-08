@@ -80,8 +80,8 @@ export class SeedFiSeedScoreClient {
     if (!options.apiKey || !/^(authorization|x-[a-z0-9-]+|api-key)$/i.test(options.authHeader))
       throw new Error('SeedFi credential and verified auth header are required');
   }
-  async requestSeedScore(payload: unknown, permission: { consentRecorded: boolean; stagingApproved: boolean }) {
-    if (!permission.consentRecorded || !permission.stagingApproved) throw new IntegrationError('SeedFi', 'Explicit customer consent and staging approval required', false);
+  async requestSeedScore(payload: unknown, permission: { consentRecorded: boolean; stagingApproved: boolean; syntheticApproved?: boolean }) {
+    if (!permission.stagingApproved || (!permission.consentRecorded && !permission.syntheticApproved)) throw new IntegrationError('SeedFi', 'Explicit customer consent or approved synthetic fixture, plus staging approval, required', false);
     return httpJson('SeedFi', this.url, {
       method: 'POST',
       headers: { [this.options.authHeader]: `${this.options.authPrefix ?? ''}${this.options.apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
@@ -164,7 +164,7 @@ export function seedFiRequestBody(input: SeedFiApplicant) {
 export async function requestSeedFiScore(
   client: SeedFiSeedScoreClient,
   input: SeedFiApplicant,
-  permission: { consentRecorded: boolean; stagingApproved: boolean },
+  permission: { consentRecorded: boolean; stagingApproved: boolean; syntheticApproved?: boolean },
 ): Promise<SeedFiScore> {
   const raw = await client.requestSeedScore(seedFiRequestBody(input), permission);
   return parseSeedFiScore(raw);
