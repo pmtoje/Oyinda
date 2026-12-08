@@ -54,6 +54,16 @@ const schema = z.object({
   TWILIO_TEST_RECIPIENT: z.string().regex(/^(?:0[789][01]\d{8}|\+234[789][01]\d{8})$/).optional(),
   AD_MODE: integrationMode.default('mock'),
   BUREAU_MODE: integrationMode.default('mock'),
+  /** Vendor staging connectors default off; production must never call them. */
+  PERICULUM_STAGING_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  PERICULUM_STAGING_API_URL: z.string().url().optional(),
+  PERICULUM_STAGING_TOKEN_URL: z.string().url().optional(),
+  PERICULUM_STAGING_CLIENT_ID: z.string().optional(),
+  PERICULUM_STAGING_CLIENT_SECRET: z.string().optional(),
+  /** SeedFi contract remains unprovisioned until its staging API spec is supplied. */
+  SEEDFI_STAGING_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  SEEDFI_STAGING_API_URL: z.string().url().optional(),
+
   RARORAC_MODE: integrationMode.default('mock'),
   AV_MODE: integrationMode.default('mock'),
   AI_MODE: z.enum(['off', 'local', 'private-endpoint']).default('local'),
@@ -98,6 +108,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (unset.length) throw new Error(`Invalid configuration: ${unset.join(', ')} must be set explicitly in a deployed container`);
   }
   if (env.APP_ENV === 'production' && env.DEMO_STAFF_PASSWORD) throw new Error('DEMO_STAFF_PASSWORD must not be set in production');
+  if (env.APP_ENV === 'production' && (env.PERICULUM_STAGING_ENABLED || env.SEEDFI_STAGING_ENABLED)) {
+    throw new Error('Staging credit integrations must never be enabled in production');
+  }
+  if (env.PERICULUM_STAGING_ENABLED) {
+    const fields = [env.PERICULUM_STAGING_API_URL, env.PERICULUM_STAGING_TOKEN_URL, env.PERICULUM_STAGING_CLIENT_ID, env.PERICULUM_STAGING_CLIENT_SECRET];
+    if (!fields.every(Boolean)) throw new Error('Periculum staging requires vendor-issued API URL, OAuth URL, client ID and secret');
+    for (const url of [env.PERICULUM_STAGING_API_URL!, env.PERICULUM_STAGING_TOKEN_URL!]) {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) throw new Error('Periculum staging URLs must be plain HTTPS');
+    }
+  }
+  if (env.SEEDFI_STAGING_ENABLED) throw new Error('SeedFi staging cannot be enabled before its exact contracted API and authentication mapping is implemented');
+
   if (env.DEMO_SMS_PROVIDER === 'twilio') {
     if (env.APP_ENV === 'production') throw new Error('Demo Twilio SMS transport must never be enabled in production');
     if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !env.TWILIO_TEST_RECIPIENT || !(env.TWILIO_FROM_NUMBER || env.TWILIO_MESSAGING_SERVICE_SID)) {
