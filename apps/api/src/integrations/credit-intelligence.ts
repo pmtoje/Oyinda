@@ -89,3 +89,97 @@ export class SeedFiSeedScoreClient {
     }, this.options.transport ?? fetch);
   }
 }
+
+
+/** SeedFi Loan Engine Seed Score contract, adapted from AltBank's ARAF integration.
+ * Endpoint: POST /scoring/api/v1/seed-score/calculate; auth: X-API-Key.
+ * All scores remain advisory until Credit360-specific credit policy is approved.
+ */
+export type SeedFiApplicant = {
+  customerId: string;
+  firstName: string;
+  lastName: string;
+  bvn: string;
+  dateOfBirth: string;
+  phoneNumber: string;
+  gender: 'male' | 'female';
+  loanDurationMonths?: number;
+};
+export type SeedFiScore = {
+  provider: 'SeedFi';
+  reviewedScore: number;
+  overallScore: number;
+  hasCreditHistory: boolean | null;
+  validUntil: string | null;
+  isDummyData: boolean;
+  components: Record<string, unknown>;
+  decisionEligible: false;
+};
+const seedObject = (x: unknown): Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
+const seedNumber = (x: unknown) => typeof x === 'number' ? x : typeof x === 'string' && /^\\d+(?:\\.\\d+)?$/.test(x) ? Number(x) : NaN;
+export function parseSeedFiScore(body: unknown): SeedFiScore {
+  const outer = seedObject(body);
+  const data = seedObject(outer.data ?? outer);
+  const credit = seedObject(data.credit_score ?? data);
+  const overall = seedNumber(credit.overall_seedfi_score);
+  const reviewed = credit.reviewed_seedfi_score === undefined ? overall : seedNumber(credit.reviewed_seedfi_score);
+  if (![overall, reviewed].every((s) => Number.isFinite(s) && s >= 280 && s <= 800))
+    throw new IntegrationError('SeedFi', 'Seed Score response missing valid scores (280-800)', false);
+  const components: Record<string, unknown> = {};
+  for (const k of ['payment_history', 'depth_of_credit', 'open_credit', 'demographics']) {
+    if (credit[k] !== null && typeof credit[k] === 'object') components[k] = credit[k];
+  }
+  const validity = credit.validity_date ?? data.validity_date;
+  return {
+    provider: 'SeedFi', reviewedScore: reviewed, overallScore: overall,
+    hasCreditHistory: typeof credit.user_has_credit_history === 'boolean' ? credit.user_has_credit_history : null,
+    validUntil: typeof validity === 'string' && /^\\d{4}-\\d{2}-\\d{2}/.test(validity) ? validity.slice(0, 10) : null,
+    isDummyData: credit.is_dummy_data === true || data.is_dummy_data === true,
+    components,
+    decisionEligible: false,
+  };
+}
+export function seedFiRequestBody(input: SeedFiApplicant) {
+  const clean = z.object({
+    customerId: z.string().trim().min(1).max(100),
+    firstName: z.string().trim().min(2).max(60),
+    lastName: z.string().trim().min(2).max(60),
+    bvn: z.string().regex(/^\\d{11}$/),
+    dateOfBirth: z.iso.date(),
+    phoneNumber: z.string().regex(/^(?:0[789][01]\\d{8}|\\+234[789][01]\\d{8})$/),
+    gender: z.enum(['male', 'female']),
+    loanDurationMonths: z.number().int().positive().max(360).optional(),
+  }).parse(input);
+  return {
+    customer_id: clean.customerId,
+    first_name: clean.firstName,
+    last_name: clean.lastName,
+    bvn: clean.bvn,
+    date_of_birth: clean.dateOfBirth,
+    phone_number: clean.phoneNumber.replace(/^\\+234/, '0'),
+    gender: clean.gender,
+    ...(clean.loanDurationMonths ? { loan_duration_in_month: clean.loanDurationMonths } : {}),
+  };
+}
+export async function requestSeedFiScore(
+  client: SeedFiSeedScoreClient,
+  input: SeedFiApplicant,
+  permission: { consentRecorded: boolean; stagingApproved: boolean },
+): Promise<SeedFiScore> {
+  const raw = await client.requestSeedScore(seedFiRequestBody(input), permission);
+  return parseSeedFiScore(raw);
+}
+/** Construct staging-only client from server settings, never the production endpoint. */
+export function stagingSeedFiClient(source: NodeJS.ProcessEnv = process.env, transport?: Transport): SeedFiSeedScoreClient | null {
+  if (source.APP_ENV !== 'staging' || source.SEEDFI_STAGING_APPROVED !== 'true' || !source.SEEDFI_API_KEY) return null;
+  const url = source.SEEDFI_BASE_URL ?? 'https://stg-loan-engine.theseedfi.com';
+  const parsed = httpsEndpoint(url);
+  if (parsed.origin !== 'https://stg-loan-engine.theseedfi.com' || parsed.pathname !== '/' || parsed.search)
+    throw new Error('SeedFi staging host must be the approved SeedFi staging host');
+  return new SeedFiSeedScoreClient({
+    endpoint: new URL('/scoring/api/v1/seed-score/calculate', parsed).toString(),
+    apiKey: source.SEEDFI_API_KEY,
+    authHeader: 'x-api-key',
+    transport,
+  });
+}
