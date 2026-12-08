@@ -20,6 +20,7 @@ export async function creditIntelligenceRoutes(app: FastifyInstance) {
       endpointConfigured: p.endpointConfigured,
       connectionTested: false,
       status: 'NOT_CONNECTED' as const,
+      syntheticStagingEnabled: p.provider === 'SeedFi' && process.env.APP_ENV === 'staging' && process.env.SEEDFI_STAGING_APPROVED === 'true' && Boolean(process.env.SEEDFI_API_KEY) && Boolean(process.env.SEEDFI_TEST_APPLICANT_JSON) && Boolean(process.env.SEEDFI_TEST_BVNS),
       blocker: p.blockers,
     })));
   });
