@@ -106,7 +106,13 @@ function CaptureDrawer({ customerId, onClose, onDone }: { customerId: string; on
 }
 
 export function StatementsTab({ id }: { id: string }) {
-  const { can } = useAuth();
+  const { can, meta } = useAuth();
+  const [periculumResult, setPericulumResult] = useState<any>(null);
+  const periculum = useAction(async (statementId: string) => {
+    const approved = window.confirm('Send this validated statement’s transactions to Periculum staging? Only proceed with synthetic test data authorised for the sandbox.');
+    if (!approved) return;
+    setPericulumResult(await api.post(`/api/facilities/${id}/periculum/staging-analytics`, { statementId, syntheticDataConfirmed: true }));
+  });
   const list = useFac<any[]>(id, 'stmts', `/api/facilities/${id}/bank-statements`);
   const analysis = useFac<any>(id, 'sa', `/api/facilities/${id}/statement-analysis`);
   const refresh = useRefresh(id);
@@ -123,7 +129,13 @@ export function StatementsTab({ id }: { id: string }) {
       <Section title="Bank statements" sub="Statements belong to the customer and are reused across requests."
         actions={<>{can('financials.edit') && <SpoolStatementButton facilityId={id} onDone={refresh} />}{can('financials.edit') && <Button size="sm" onClick={() => setUploading(true)}>Upload statement</Button>}{can('financials.validate') && <Button size="sm" variant="primary" onClick={() => run.run()} loading={run.loading}>Run analysis</Button>}<Button size="sm" variant="ghost" onClick={() => refresh()}>Refresh</Button></>}>
         {pending && <Alert tone="info">Statement parsing is running in the background. Refresh in a moment.</Alert>}
-        <ErrorAlert error={run.error ?? review.error} />
+        <ErrorAlert error={run.error ?? review.error ?? periculum.error} />
+        {periculumResult && <Alert tone="info" title="Periculum staging analytics (advisory only)">
+          {periculumResult.transactionCount} validated transactions analysed. No facility decision was changed.
+          {Object.keys(periculumResult.metrics ?? {}).length > 0
+            ? <ul className="small">{Object.entries(periculumResult.metrics as Record<string, number>).map(([key, value]) => <li key={key}>{humanize(key)}: <strong>{Number(value).toLocaleString('en-NG')}</strong></li>)}</ul>
+            : <p className="small">Provider request completed. Its response requires metric mapping confirmation before financial figures can be displayed.</p>}
+        </Alert>}
         <Panel flush>
           <QueryState q={list} empty={<Empty title="No bank statements">Upload CSV or XLSX statements from each bank and account. PDF statements need manual capture.</Empty>}>{() => (
             <div className="table-wrap"><table className="data"><thead><tr><th>Bank & account</th><th>Period</th><th>Status</th><th className="num">Transactions</th><th>Issues</th><th /></tr></thead>
@@ -134,6 +146,7 @@ export function StatementsTab({ id }: { id: string }) {
                   <td className="small">{(s.issues ?? []).slice(0, 2).map((i: string, k: number) => <div key={k}>{i}</div>)}{s.issues?.length > 2 && <div className="muted xs">+{s.issues.length - 2} more</div>}</td>
                   <td className="num"><div className="row end" style={{ ['--gap' as any]: '6px' }}>
                     {s.transactionCount > 0 && <Button size="sm" onClick={() => setTxFor(s)}>{s.uncertainCount ? 'Resolve' : 'Transactions'}</Button>}
+                    {meta?.providerStaging?.periculum && can('financials.validate') && s.status === 'VALIDATED' && s.currency === 'NGN' && <Button size="sm" loading={periculum.loading} onClick={() => periculum.run(s.id)}>Analyse with Periculum (staging)</Button>}
                     {can('financials.validate') && ['PARSED', 'NEEDS_REVIEW'].includes(s.status) && <Button size="sm" variant="primary" disabled={s.uncertainCount > 0} onClick={() => review.run(s.id, 'VALIDATED')}>Validate</Button>}
                     {can('financials.validate') && !['VALIDATED', 'REJECTED'].includes(s.status) && <Button size="sm" variant="ghost" onClick={() => review.run(s.id, 'REJECTED')}>Reject</Button>}
                   </div></td></tr>))}</tbody></table></div>)}</QueryState>

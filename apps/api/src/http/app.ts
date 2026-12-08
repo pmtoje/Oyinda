@@ -148,7 +148,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
 
   if (!process.env.WEB_DIST_DIR) app.setNotFoundHandler((req, reply) => reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Not found.', requestId: req.id } }));
 
-  app.get('/api/meta', async () => ({ data: { product: 'Credit360 by AltBank', environment: e.APP_ENV, integrationModes: integrationModes(e), nonProduction: e.APP_ENV !== 'production', staffAuthMode: env().STAFF_AUTH_MODE } }));
+  app.get('/api/meta', async () => ({ data: { product: 'Credit360 by AltBank', environment: e.APP_ENV, integrationModes: integrationModes(e), nonProduction: e.APP_ENV !== 'production', staffAuthMode: env().STAFF_AUTH_MODE, providerStaging: { periculum: e.APP_ENV !== 'production' && e.PERICULUM_STAGING_ENABLED, seedfi: false } } }));
 
   await registerRoutes(app);
 
