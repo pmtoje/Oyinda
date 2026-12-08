@@ -93,10 +93,10 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
     const client = stagingSeedFiClient();
     if (!client) throw unprocessable('SEEDFI_DISABLED', 'SeedFi staging is not configured.');
     const p = await maybe<any>(db,
-      'SELECT id,full_name,bvn_enc,date_of_birth FROM business_party WHERE customer_id=$1 AND id=$2 AND deleted_at IS NULL',
+      `SELECT p.id,p.full_name,p.bvn_enc,p.date_of_birth FROM business_party p WHERE p.customer_id=$1 AND p.id=$2 AND p.deleted_at IS NULL AND EXISTS (SELECT 1 FROM identity_verification v WHERE v.party_id=p.id AND v.customer_id=p.customer_id AND v.kind='BVN' AND v.status='VERIFIED')`,
       [f.customer_id, partyId]);
     if (!p) throw notFound('Party');
-    if (!p.bvn_enc || !p.date_of_birth) throw unprocessable('SEEDFI_IDENTITY', 'Verified BVN and date of birth are required.');
+    if (!p.bvn_enc || !p.date_of_birth) throw unprocessable('SEEDFI_IDENTITY', 'Verified BVN identity and date of birth are required.');
     const consent = await maybe<any>(db,
       `SELECT * FROM seedfi_score_consent WHERE facility_id=$1 AND party_id=$2 AND customer_id=$3
        AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
@@ -114,7 +114,7 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
     try {
       score = await requestSeedFiScore(client, {
         customerId: f.customer_id, firstName: names[0], lastName: names.slice(1).join(' '),
-        bvn: decryptField(p.bvn_enc), dateOfBirth: String(p.date_of_birth).slice(0,10),
+        bvn: decryptField(p.bvn_enc), dateOfBirth: p.date_of_birth instanceof Date ? p.date_of_birth.toISOString().slice(0,10) : String(p.date_of_birth).slice(0,10),
         phoneNumber: decryptField(consent.phone_enc), gender: consent.gender,
         loanDurationMonths: f.tenor_months ?? undefined,
       }, { consentRecorded: true, stagingApproved: true });
