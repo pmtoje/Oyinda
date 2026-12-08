@@ -30,17 +30,24 @@ export async function creditIntelligenceRoutes(app: FastifyInstance) {
     const { id } = parse(z.object({ id: z.uuid() }), req.params);
     const f = await loadFacility(db, req, id);
 
-    // SeedFi integration is intentionally unprovisioned until its API contract is verified.
-    // Do not fabricate a score against an actual applicant.
+    // External results are read from dedicated advisory tables; synthetic checks stay explicitly labelled.
+    const seedfiResult = await maybe<any>(db,
+      `SELECT reviewed_score, synthetic, status, created_at FROM seedfi_score_check
+       WHERE facility_id=$1 AND status='COMPLETED' ORDER BY synthetic ASC, created_at DESC LIMIT 1`, [f.id]);
+    const periculumResult = await maybe<any>(db,
+      `SELECT average_monthly_credits, average_monthly_debits, total_credit_turnover, total_debit_turnover,
+              status, created_at, transaction_count, provider_reference
+       FROM periculum_analytics_check WHERE facility_id=$1 AND status='COMPLETED'
+       ORDER BY created_at DESC LIMIT 1`, [f.id]);
     const seedfi = {
       provider: 'SeedFi',
-      mode: 'UNAVAILABLE' as const,
-      status: 'PENDING_PROVIDER_CONTRACT' as const,
-      score: null,
+      mode: seedfiResult ? (seedfiResult.synthetic ? 'SYNTHETIC_TEST' : 'STAGING_RECORDED') : 'UNAVAILABLE',
+      status: seedfiResult?.status ?? 'NO_SCORE_RECORDED',
+      score: seedfiResult?.reviewed_score === undefined ? null : Number(seedfiResult.reviewed_score),
       riskBand: null,
       reportReference: null,
       decisionEligible: false,
-      note: 'No SeedFi assessment has been performed. Credentials alone do not establish a live integration.',
+      note: seedfiResult ? 'This is an advisory SeedFi Seed Score, not a bureau report.' : 'No SeedFi assessment has been recorded.',
     };
 
     // Internal analytics from the latest EXISTING Credit360 analysis.
@@ -77,6 +84,15 @@ export async function creditIntelligenceRoutes(app: FastifyInstance) {
       eligibleForAutomatedApproval: false,
       seedfi,
       periculum,
+      periculumExternal: periculumResult ? {
+        provider: 'Periculum', source: 'Periculum Insights', status: periculumResult.status,
+        averageMonthlyCredits: Number(periculumResult.average_monthly_credits),
+        averageMonthlyDebits: Number(periculumResult.average_monthly_debits),
+        totalCreditTurnover: periculumResult.total_credit_turnover === null ? null : Number(periculumResult.total_credit_turnover),
+        totalDebitTurnover: periculumResult.total_debit_turnover === null ? null : Number(periculumResult.total_debit_turnover),
+        transactionCount: periculumResult.transaction_count, recordedAt: periculumResult.created_at,
+        providerReference: periculumResult.provider_reference, decisionEligible: false,
+      } : null,
     });
   });
 }
