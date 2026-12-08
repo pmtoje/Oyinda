@@ -28,6 +28,7 @@ export async function staffSignIn(page: Page, username: string) {
   const secret = await staffSecret(username);
   await otpBox(page).fill(totp(secret!));
   await page.getByRole('button', { name: /verify|sign in|continue/i }).last().click();
-  await page.waitForURL(/\/work/);
+  // A staff session may resume an authorised admin deep link rather than the work dashboard.
+  await page.waitForURL((url) => /^\/(?:work|admin)(?:\/|$)/.test(url.pathname));
 }
 
