@@ -94,7 +94,7 @@ export async function lastLinkToken(email: string): Promise<string> {
  * Onboard a demo customer through the real SWR journey: account number + name + role → OTP to the CBA phone and e-mail →
  * password (username = CBA e-mail) → terms → welcome e-mail link. `email` must be the e-mail registered on the CBA.
  */
-export async function onboardCustomer(a: FastifyInstance, accountNumber: string, email: string, phone: string): Promise<Client> {
+export async function onboardCustomer(a: FastifyInstance, accountNumber: string, email: string, _phone: string): Promise<Client> {
   const c = new Client(a);
   const s = await c.post('/api/onboarding/start', { accountNumber, fullName: 'Demo Treasurer', roleInCompany: 'Group Treasurer', channel: 'EMAIL', contact: email });
   if (s.status !== 200) throw new Error(`onboarding start failed: ${JSON.stringify(s.body)}`);
