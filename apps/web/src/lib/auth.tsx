@@ -7,7 +7,7 @@ export interface Me {
   type: 'STAFF' | 'CUSTOMER'; csrfToken: string; mfaSatisfied?: boolean; preferences?: { theme: 'light' | 'dark' | 'system' };
   user: any; customer?: { id: string; ref: string; name: string };
 }
-interface Meta { environment: string; nonProduction: boolean; integrationModes: Record<string, string>; staffAuthMode?: 'directory' | 'local' }
+interface Meta { environment: string; nonProduction: boolean; integrationModes: Record<string, string>; staffAuthMode?: 'directory' | 'local'; providerStaging?: { periculum: boolean; seedfi: boolean } }
 const Ctx = createContext<{ me: Me | null | undefined; meta?: Meta; refresh: () => Promise<void>; logout: () => Promise<void>; can: (p: string) => boolean } | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
