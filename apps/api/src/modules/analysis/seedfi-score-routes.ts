@@ -76,7 +76,7 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
       `SELECT p.id AS party_id,p.full_name,
        EXISTS (SELECT 1 FROM seedfi_score_consent c WHERE c.facility_id=$1 AND c.party_id=p.id
            AND c.revoked_at IS NULL) AS consent_recorded,
-       (p.bvn_enc IS NOT NULL AND p.date_of_birth IS NOT NULL) AS identity_ready
+       (p.bvn_enc IS NOT NULL AND p.date_of_birth IS NOT NULL AND EXISTS (SELECT 1 FROM identity_verification v WHERE v.party_id=p.id AND v.customer_id=p.customer_id AND v.kind='BVN' AND v.status='VERIFIED')) AS identity_ready
        FROM business_party p WHERE p.customer_id=$2 AND p.deleted_at IS NULL ORDER BY p.created_at`,
       [f.id, f.customer_id]);
     return ok(reply, rows.map(r => ({ partyId: r.party_id, name: r.full_name,
