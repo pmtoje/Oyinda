@@ -97,6 +97,29 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const unset = (['APP_ENV', 'WEB_ORIGIN'] as const).filter((k) => !source[k]);
     if (unset.length) throw new Error(`Invalid configuration: ${unset.join(', ')} must be set explicitly in a deployed container`);
   }
+  // An isolated public demo must never connect to production, even after a deploy-time typo.
+  // The ref is required explicitly on the demo service. No fallback to an existing database.
+  if (source.DEMO_ISOLATION_REQUIRED === 'true') {
+    const ref = source.DEMO_DATABASE_PROJECT_REF?.trim() ?? '';
+    if (!/^[a-z0-9]{20}$/.test(ref)) {
+      throw new Error('DEMO isolation: DEMO_DATABASE_PROJECT_REF must identify a separate Supabase project');
+    }
+    if (ref === 'buhofufmmhzpkpajxvwr') {
+      throw new Error('DEMO isolation: the existing Credit360 production database must not be used');
+    }
+    if (env.APP_ENV !== 'staging' || source.SEED_DEMO_DATA !== 'true') {
+      throw new Error('DEMO isolation: APP_ENV=staging and SEED_DEMO_DATA=true are required');
+    }
+    const url = new URL(env.DATABASE_URL);
+    const direct = url.hostname === `db.${ref}.supabase.co`;
+    const pooler = url.hostname.endsWith('.pooler.supabase.com') && url.username === `postgres.${ref}`;
+    if (!direct && !pooler) {
+      throw new Error('DEMO isolation: DATABASE_URL is not connected to the expected staging database');
+    }
+    if (env.SUPABASE_URL && new URL(env.SUPABASE_URL).origin !== `https://${ref}.supabase.co`) {
+      throw new Error('DEMO isolation: SUPABASE_URL does not match the staging database');
+    }
+  }
   if (env.APP_ENV === 'production' && env.DEMO_STAFF_PASSWORD) throw new Error('DEMO_STAFF_PASSWORD must not be set in production');
   if (env.DEMO_SMS_PROVIDER === 'twilio') {
     if (env.APP_ENV === 'production') throw new Error('Demo Twilio SMS transport must never be enabled in production');
