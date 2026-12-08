@@ -33,4 +33,20 @@ describe('demo environment cannot connect to production or an unknown database',
     expect(() => loadEnv({ ...base, APP_ENV: 'production' })).toThrow(/APP_ENV=staging/);
     expect(() => loadEnv({ ...base, DEMO_DATABASE_PROJECT_REF: '' })).toThrow(/DEMO_DATABASE_PROJECT_REF/);
   });
+  it('accepts only the dedicated Render demo database and refuses any other host or schema', () => {
+    const render = {
+      ...base,
+      DEMO_DATABASE_PROVIDER: 'render',
+      DEMO_RENDER_DATABASE_ID: 'dpg-dcbumhflk1mc73fonmdg-a',
+      DATABASE_URL: 'postgresql://credit360_demo_db_user:test@dpg-dcbumhflk1mc73fonmdg-a/credit360_demo_db',
+      SUPABASE_URL: undefined,
+    };
+    expect(loadEnv(render).APP_ENV).toBe('staging');
+    expect(() => loadEnv({ ...render, DATABASE_URL:
+      'postgresql://credit360_demo_db_user:test@dpg-wrong/credit360_demo_db' })).toThrow(/host does not match/);
+    expect(() => loadEnv({ ...render, DATABASE_URL:
+      'postgresql://credit360_demo_db_user:test@dpg-dcbumhflk1mc73fonmdg-a/other_db' })).toThrow(/database name and user/);
+    expect(() => loadEnv({ ...render, SUPABASE_URL: 'https://buhofufmmhzpkpajxvwr.supabase.co' })).toThrow(/forbidden/);
+  });
+
 });
