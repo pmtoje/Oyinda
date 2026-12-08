@@ -251,7 +251,7 @@ export async function statementRoutes(app: FastifyInstance) {
       const amountMinor = x.credit_minor > 0 ? x.credit_minor : x.debit_minor;
       if (amountMinor <= 0) return [];
       return [{
-        transactionDate: new Date(String(x.txn_date) + 'T00:00:00Z').toISOString(),
+        transactionDate: new Date(x.txn_date).toISOString(),
         details: String(x.description_norm ?? 'Transaction').slice(0, 250),
         amount: amountMinor / 100,
         type: x.credit_minor > 0 ? 'credit' as const : 'debit' as const,
