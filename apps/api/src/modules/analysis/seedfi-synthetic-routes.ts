@@ -33,7 +33,7 @@ export async function seedFiSyntheticRoutes(app: FastifyInstance) {
     const actor = actorOf(req);
     let score;
     try {
-      score = await requestSeedFiScore(client, applicant, { consentRecorded: true, stagingApproved: true });
+      score = await requestSeedFiScore(client, applicant, { consentRecorded: false, stagingApproved: true, syntheticApproved: true });
     } catch {
       await audit(db, actor, { action: 'SEEDFI_SYNTHETIC_TEST_FAILED', entityType: 'facility_request',
         entityId: facility.id, facilityId: facility.id, customerId: facility.customer_id,
