@@ -1,0 +1,34 @@
+name: Refresh patched dependency lockfile
+on:
+  push:
+    branches:
+      - fix/credit360-ci-onboarding-docs-20261208
+    paths:
+      - package.json
+
+permissions:
+  contents: write
+
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
+      - run: pnpm audit --prod --audit-level high
+      - name: Commit refreshed lockfile to the CI repair branch
+        run: |
+          if ! git diff --quiet -- pnpm-lock.yaml; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pnpm-lock.yaml
+            git commit -m "fix(deps): refresh patched unzipper resolution"
+            git push origin HEAD:fix/credit360-ci-onboarding-docs-20261208
+          fi
