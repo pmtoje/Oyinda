@@ -30,6 +30,7 @@ export function CreditTab({ id, customerId }: { id: string; customerId: string }
                   <td className="num">{money(b.totalOutstandingMinor, 'NGN', { compact: true })}</td><td className="small">{dateTime(b.requestedAt)}{b.reportReference && <div className="xs muted mono">{b.reportReference}</div>}</td></tr>))}</tbody></table></div>)}</QueryState>
         </Panel>
       </Section>
+      <ProviderIntelligencePanel id={id} />
       <Section title="Aggregate exposure & Single Obligor Limit" sub="Computed and enforced by the server from core banking and approved Credit360 pipeline."
         actions={can('exposure.compute') && <Button size="sm" variant="primary" onClick={() => compute.run()} loading={compute.loading}>{e ? 'Recompute' : 'Compute exposure'}</Button>}>
         <ErrorAlert error={compute.error} />
@@ -265,5 +266,37 @@ export function EsTab({ id }: { id: string }) {
         </div>
       );
     }}</QueryState>
+  );
+}
+
+
+function ProviderIntelligencePanel({ id }: { id: string }) {
+  const { can } = useAuth();
+  const allowed = can('bureau.request') || can('financials.validate') || can('risk.assess');
+  const preview = useFac<any>(id, 'credit-intelligence-preview', allowed ? `/api/facilities/${id}/credit-intelligence` : '');
+  if (!allowed) return null;
+  const p = preview.data;
+  return (
+    <Section title="SeedFi and Periculum integration readiness"
+      sub="Read-only development preview. A configured key is not proof of a connected provider. No external credit check runs from this panel.">
+      <QueryState q={preview}>{() => p && (
+        <div className="stack">
+          <Alert tone="warn" title="Provider integration not yet activated">
+            SeedFi has not assessed this applicant. Credit360's existing statement analytics are not Periculum provider results.
+          </Alert>
+          <div className="grid cols-3">
+            <div className="metric"><div className="label">SeedFi</div><div className="value">Not connected</div><div className="sub">No actual SeedFi score available</div></div>
+            <div className="metric"><div className="label">Statement analytics</div><div className="value">{p.periculum?.summary?.monthsCovered ?? '—'}</div><div className="sub">Months analysed internally by Credit360</div></div>
+            <div className="metric"><div className="label">Statements validated</div><div className="value">{p.periculum?.validatedStatementCount ?? 0} / {p.periculum?.statementCount ?? 0}</div><div className="sub">Source: Credit360, not Periculum</div></div>
+          </div>
+          {p.periculum?.issues?.length > 0 && (
+            <Panel title="Existing statement analysis warnings">
+              <ul>{p.periculum.issues.map((issue: any, i: number) => <li key={i}>{issue.message}</li>)}</ul>
+            </Panel>
+          )}
+          <p className="xs muted">Development preview only. Neither simulated nor internal values constitute external provider confirmation or automated financing approval.</p>
+        </div>
+      )}</QueryState>
+    </Section>
   );
 }
