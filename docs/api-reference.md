@@ -11,7 +11,7 @@ _Generated from the route source by `pnpm --filter @gazelle/api docs:api`; a tes
 * **Access** below is the check made by the handler. "Staff + MFA" means a staff session that completed the second factor; permissions are listed in `docs/security-model.md`. Facility-scoped routes additionally enforce row-level visibility (own customer, assigned relationship manager, or a role that sees all).
 * **Idempotency:** facility creation, workflow actions and disbursements take an `idempotencyKey`; optimistic concurrency uses `rowVersion`.
 
-**201 endpoints** in 15 modules.
+**206 endpoints** in 15 modules.
 
 ## admin
 
@@ -104,6 +104,11 @@ _Generated from the route source by `pnpm --filter @gazelle/api docs:api`; a tes
 | POST | `/api/facilities/:id/exposure` | Staff + MFA · `exposure.compute` | — | `modules/analysis/credit-routes.ts:67` |
 | GET | `/api/facilities/:id/financial-analysis` | Staff + MFA | — | `modules/analysis/financial-routes.ts:130` |
 | POST | `/api/facilities/:id/financial-analysis` | Staff + MFA · `financials.validate` | Run (and freeze) the financial analysis for a facility using current ratio configuration. | `modules/analysis/financial-routes.ts:104` |
+| GET | `/api/facilities/:id/periculum-checks` | Staff + MFA | — | `modules/analysis/periculum-routes.ts:74` |
+| POST | `/api/facilities/:id/periculum-checks` | Staff + MFA · `financials.validate` | — | `modules/analysis/periculum-routes.ts:82` |
+| POST | `/api/facilities/:id/periculum-consent` | Customer user with portal right `SUBMIT_REQUESTS` | The business authorises disclosure of its validated bank transactions to Periculum. | `modules/analysis/periculum-routes.ts:31` |
+| POST | `/api/facilities/:id/periculum-consent/revoke` | Customer user with portal right `SUBMIT_REQUESTS` | — | `modules/analysis/periculum-routes.ts:45` |
+| GET | `/api/facilities/:id/periculum-status` | Staff + MFA · `financials.validate` | — | `modules/analysis/periculum-routes.ts:56` |
 | GET | `/api/facilities/:id/rarorac` | Staff + MFA | — | `modules/analysis/credit-routes.ts:282` |
 | POST | `/api/facilities/:id/rarorac` | Staff + MFA · `rarorac.compute` | — | `modules/analysis/credit-routes.ts:240` |
 | GET | `/api/facilities/:id/risk` | Staff + MFA | — | `modules/analysis/credit-routes.ts:162` |
