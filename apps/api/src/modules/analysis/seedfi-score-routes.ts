@@ -119,8 +119,12 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
         loanDurationMonths: f.tenor_months ?? undefined,
       }, { consentRecorded: true, stagingApproved: true });
     } catch {
-      await audit(db, actor, { action: 'SEEDFI_SCORE_FAILED', entityType: 'facility_request',
-        entityId: f.id, facilityId: f.id, customerId: f.customer_id, outcome: 'FAILURE',
+      const failed = await one<any>(db,
+        `INSERT INTO seedfi_score_check(facility_id,customer_id,party_id,consent_id,synthetic,status,dummy_data,requested_by,error_code)
+        VALUES ($1,$2,$3,$4,false,'PROVIDER_UNAVAILABLE',false,$5,'SEEDFI_UNAVAILABLE') RETURNING id`,
+        [f.id,f.customer_id,partyId,consent.id,staff.id]);
+      await audit(db, actor, { action: 'SEEDFI_SCORE_FAILED', entityType: 'seedfi_score_check',
+        entityId: failed.id, facilityId: f.id, customerId: f.customer_id, outcome: 'FAILURE',
         metadata: { provider: 'SeedFi', staging: true, partyId } });
       throw unprocessable('SEEDFI_UNAVAILABLE', 'SeedFi could not return a verified score; no decision was made.');
     }
