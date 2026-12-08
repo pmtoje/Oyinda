@@ -277,6 +277,11 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
   const providerStatus = useFac<any[]>(id, 'provider-status', '/api/credit-intelligence/provider-status', allowed);
   const refresh = useRefresh(id);
   const runSynthetic = useAction(async () => { await api.post(`/api/facilities/${id}/seedfi-synthetic-check`, {}); await refresh(); });
+  const scores = useFac<any[]>(id, 'seedfi-score-history', `/api/facilities/${id}/seedfi-scores`, allowed);
+  const consents = useFac<any[]>(id, 'seedfi-consent-status', `/api/facilities/${id}/seedfi-consent-status`, can('bureau.request'));
+  const [seedfiParty, setSeedfiParty] = useState('');
+  const runApplicant = useAction(async () => { await api.post(`/api/facilities/${id}/seedfi-scores`, { partyId: seedfiParty }); await refresh(); });
+
   const testEnabled = can('bureau.request') && providerStatus.data?.some((s: any) => s.provider === 'SeedFi' && s.syntheticStagingEnabled === true);
   if (!allowed) return null;
   const p = preview.data;
@@ -290,9 +295,25 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
             <Button size="sm" variant="primary" loading={runSynthetic.loading} onClick={() => runSynthetic.run()}>Run synthetic SeedFi check</Button>
             <ErrorAlert error={runSynthetic.error} />
           </Panel>}
-          <Alert tone="warn" title="Provider integration not yet activated">
-            SeedFi has not assessed this applicant. Credit360's existing statement analytics are not Periculum provider results.
+          <Alert tone="info" title="SeedFi is advisory, not a bureau report">
+            SeedFi scores are tracked separately from credit bureau checks. Real applicant calls require recorded customer consent, validated details and staging authorisation.
           </Alert>
+          {can('bureau.request') && <Panel title="SeedFi score for an authorised applicant">
+            <SelectInput label="Applicant" value={seedfiParty} onChange={(e) => setSeedfiParty(e.target.value)}
+              placeholder="Select a promoter" options={(consents.data ?? []).map((v:any) => ({ value: v.partyId, label: `${v.name} · ${v.consentRecorded ? 'consent recorded' : 'consent missing'} · ${v.identityReady ? 'identity ready' : 'identity incomplete'}` }))} />
+            <div className="row"><Button size="sm" variant="primary" loading={runApplicant.loading}
+              disabled={!seedfiParty || !(consents.data ?? []).some((v:any) => v.partyId === seedfiParty && v.consentRecorded && v.identityReady)}
+              onClick={() => runApplicant.run()}>Request SeedFi score (staging)</Button></div>
+            <ErrorAlert error={runApplicant.error} />
+            <p className="xs muted">The authorised customer must record SeedFi-specific consent first. Staging API requests remain disabled until the bank authorises real applicant checks.</p>
+          </Panel>}
+          <Panel title="SeedFi score history">
+            {!scores.data?.length ? <p className="small muted">No SeedFi Seed Scores recorded for this facility.</p> :
+              <div className="table-wrap"><table className="data"><thead><tr><th>Type</th><th>Status</th><th>Reviewed score</th><th>Overall score</th><th>Recorded</th></tr></thead>
+                <tbody>{scores.data.map((s:any) => <tr key={s.id}><td>{s.synthetic ? 'Synthetic test' : 'Applicant staging'}</td><td><Status value={s.status}/></td>
+                  <td>{s.reviewedScore ?? '—'}</td><td>{s.overallScore ?? '—'}</td><td>{dateTime(s.requestedAt)}</td></tr>)}</tbody>
+              </table></div>}
+          </Panel>
           <div className="grid cols-3">
             <div className="metric"><div className="label">SeedFi</div><div className="value">Not connected</div><div className="sub">No actual SeedFi score available</div></div>
             <div className="metric"><div className="label">Statement analytics</div><div className="value">{p.periculum?.summary?.monthsCovered ?? '—'}</div><div className="sub">Months analysed internally by Credit360</div></div>
