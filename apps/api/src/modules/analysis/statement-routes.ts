@@ -239,6 +239,8 @@ export async function statementRoutes(app: FastifyInstance) {
     }
     const f = await loadFacility(db, req, parse(z.object({ id: z.string() }), req.params).id);
     const { statementId } = parse(z.object({ statementId: z.uuid(), syntheticDataConfirmed: z.literal(true) }), req.body);
+    const customer = await one<{ is_demo: boolean }>(db, 'SELECT is_demo FROM customer WHERE id=$1', [f.customer_id]);
+    if (!customer.is_demo) throw unprocessable('DEMO_ONLY', 'Periculum staging analytics is restricted to demo customer records.');
     const statement = await maybe<any>(db,
       "SELECT id, currency, status FROM bank_statement WHERE id=$1 AND customer_id=$2 AND status='VALIDATED'", [statementId, f.customer_id]);
     if (!statement) throw unprocessable('STATEMENT_NOT_VALIDATED', 'Select a validated statement belonging to this business.');
