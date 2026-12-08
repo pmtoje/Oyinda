@@ -42,20 +42,8 @@ export async function seedFiSyntheticRoutes(app: FastifyInstance) {
     }
     if (!score.isDummyData) throw unprocessable('SEEDFI_NOT_SYNTHETIC',
       'The vendor response was not marked synthetic; it has not been saved or applied to the application.');
-    const row = await one<any>(db, `INSERT INTO bureau_check(
-      facility_id, customer_id, subject_kind, subject_name, identifier_type, identifier_masked,
-      provider, mode, status, score, summary, requested_by, responded_at)
-      VALUES ($1,$2,'INDIVIDUAL','SYNTHETIC TEST IDENTITY','BVN','***********',
-      'SeedFi (STAGING TEST)','MOCK','COMPLETED',$3,$4,$5,now()) RETURNING id`, [
-        facility.id, facility.customer_id, Math.round(score.reviewedScore),
-        JSON.stringify({ synthetic: true, source: 'SEEDFI_STAGING_SYNTHETIC',
-          reviewedScore: score.reviewedScore, overallScore: score.overallScore,
-          hasCreditHistory: score.hasCreditHistory, validUntil: score.validUntil,
-          decisionEligible: false }), actor.id,
-      ]);
-    await audit(db, actor, { action: 'SEEDFI_SYNTHETIC_TEST_COMPLETED', entityType: 'bureau_check',
-      entityId: row.id, facilityId: facility.id, customerId: facility.customer_id,
-      metadata: { source: 'SEEDFI_STAGING_SYNTHETIC', decisionEligible: false } });
+    const row = await one<any>(db, `INSERT INTO seedfi_score_check(facility_id,customer_id,synthetic,status,reviewed_score,overall_score,has_credit_history,valid_until,dummy_data,requested_by) VALUES($1,$2,true,'COMPLETED',$3,$4,$5,$6,true,$7) RETURNING id`, [facility.id,facility.customer_id,score.reviewedScore,score.overallScore,score.hasCreditHistory,score.validUntil,actor.id]);
+    await audit(db, actor, { action: 'SEEDFI_SYNTHETIC_TEST_COMPLETED', entityType: 'seedfi_score_check', entityId: row.id, facilityId: facility.id, customerId: facility.customer_id, metadata: { source: 'SEEDFI_STAGING_SYNTHETIC', decisionEligible: false } });
     return ok(reply, { status: 'COMPLETED', id: row.id, synthetic: true,
       reviewedScore: score.reviewedScore, overallScore: score.overallScore,
       decisionEligible: false }, 201);
