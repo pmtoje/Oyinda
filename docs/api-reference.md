@@ -11,7 +11,7 @@ _Generated from the route source by `pnpm --filter @gazelle/api docs:api`; a tes
 * **Access** below is the check made by the handler. "Staff + MFA" means a staff session that completed the second factor; permissions are listed in `docs/security-model.md`. Facility-scoped routes additionally enforce row-level visibility (own customer, assigned relationship manager, or a role that sees all).
 * **Idempotency:** facility creation, workflow actions and disbursements take an `idempotencyKey`; optimistic concurrency uses `rowVersion`.
 
-**193 endpoints** in 15 modules.
+**201 endpoints** in 15 modules.
 
 ## admin
 
@@ -189,6 +189,14 @@ _Generated from the route source by `pnpm --filter @gazelle/api docs:api`; a tes
 | POST | `/api/auth/staff/password/forgot` | Public · no session (own challenge / rate limits) | Self-service reset. Identical response whether or not the username exists. | `modules/identity/routes.ts:618` |
 | GET | `/api/auth/staff/password/link` | Public · no session (own challenge / rate limits) | — | `modules/identity/routes.ts:601` |
 | POST | `/api/auth/staff/password/set` | Public · no session (own challenge / rate limits) | — | `modules/identity/routes.ts:610` |
+| GET | `/api/customers/:customerId/identity` | Signed in · further checks in the handler | — | `modules/identity/verification-routes.ts:19` |
+| POST | `/api/customers/:customerId/parties/:partyId/identity/review` | Customer user with portal right `SUBMIT_REQUESTS` | Customer asks the Bank to review a difference (e.g. a known name change) instead of re-entering details. | `modules/identity/verification-routes.ts:39` |
+| POST | `/api/customers/:customerId/parties/:partyId/identity/verify` | Customer user with portal right `SUBMIT_REQUESTS` | "Verify your identity": BVN and/or NIN with date of birth and consent; runs the checks server-side. | `modules/identity/verification-routes.ts:25` |
+| GET | `/api/identity-reviews` | Staff + MFA · `identity.review` | Staff review queue (KYC / Compliance): maker proposes, a different checker decides ---- | `modules/identity/verification-routes.ts:49` |
+| GET | `/api/identity-reviews/:id` | Staff + MFA · `identity.review` | — | `modules/identity/verification-routes.ts:58` |
+| POST | `/api/identity-reviews/:id/decide` | Staff + MFA · `identity.review` | — | `modules/identity/verification-routes.ts:76` |
+| POST | `/api/identity-reviews/:id/propose` | Staff + MFA · `identity.review` | — | `modules/identity/verification-routes.ts:68` |
+| POST | `/api/identity-reviews/:id/reveal` | Staff + MFA · `identity.review` | — | `modules/identity/verification-routes.ts:63` |
 | PUT | `/api/me/preferences` | Signed in · further checks in the handler | Display preferences saved on the user's account (theme follows the user between devices). | `modules/identity/routes.ts:697` |
 | POST | `/api/onboarding/complete` | Public · no session (own challenge / rate limits) | — | `modules/identity/routes.ts:309` |
 | POST | `/api/onboarding/demo-recover` | Public · no session (own challenge / rate limits) | Staging synthetic-customer recovery only. A new TOTP enrollment is NOT sufficient to prove real-world identity and must never unlock real accounts. Requires a short-lived onboarding session with its OTP already verified. | `modules/identity/routes.ts:278` |
