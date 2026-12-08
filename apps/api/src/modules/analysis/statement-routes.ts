@@ -14,6 +14,8 @@ import { MIME } from '../documents/mime.js';
 import { parseStatementFile } from './statement-parser.js';
 import { analyseStatements } from './statement-analysis.js';
 import { integrations } from '../../integrations/index.js';
+import { env } from '../../config/env.js';
+import { PericulumStaging } from '../../integrations/provider-staging.js';
 
 const meta = z.object({
   bankName: z.string().trim().min(2).max(120),
@@ -57,6 +59,43 @@ registerJob('statement.parse', async ({ statementId }) => {
   await audit(db, SYSTEM, { action: 'STATEMENT_PARSED', entityType: 'bank_statement', entityId: statementId, customerId: s.customer_id, facilityId: s.facility_id, metadata: { parser: res.parser, transactions: res.transactions.length, issues: issues.length } });
   return { transactions: res.transactions.length };
 });
+
+let periculumStaging: PericulumStaging | null = null;
+function stagingClient() {
+  const e = env();
+  if (e.APP_ENV === 'production' || !e.PERICULUM_STAGING_ENABLED) {
+    throw unprocessable('STAGING_DISABLED', 'Periculum staging is not enabled for this deployment.');
+  }
+  periculumStaging ??= new PericulumStaging({
+    apiBaseUrl: e.PERICULUM_STAGING_API_URL!,
+    tokenUrl: e.PERICULUM_STAGING_TOKEN_URL!,
+    clientId: e.PERICULUM_STAGING_CLIENT_ID!,
+    clientSecret: e.PERICULUM_STAGING_CLIENT_SECRET!,
+  });
+  return periculumStaging;
+}
+
+const INSIGHT_KEYS = [
+  'average_monthly_credits', 'average_monthly_debits', 'total_credit_turnover',
+  'total_debit_turnover', 'valid_credit', 'averageMonthlyCredit',
+  'averageMonthlyDebit', 'totalCreditTurnover', 'totalDebitTurnover',
+] as const;
+function safeInsightMetrics(raw: unknown): Record<string, number> {
+  const result: Record<string, number> = {};
+  const walk = (value: unknown, depth = 0): void => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 3) return;
+    const obj = value as Record<string, unknown>;
+    for (const key of INSIGHT_KEYS) {
+      const metric = obj[key];
+      if (typeof metric === 'number' && Number.isFinite(metric)) result[key] = metric;
+    }
+    for (const [key, nested] of Object.entries(obj)) {
+      if (['output', 'data', 'summary', 'result', 'analytics', 'metrics'].includes(key)) walk(nested, depth + 1);
+    }
+  };
+  walk(raw);
+  return result;
+}
 
 export async function statementRoutes(app: FastifyInstance) {
   const db = getPool();
@@ -186,6 +225,51 @@ export async function statementRoutes(app: FastifyInstance) {
       return row;
     });
     return ok(reply, { id: a.id, runAt: a.created_at, summary: res.summary, monthly: a.monthly, issues: res.issues, fxRates: res.fxRates }, 201);
+  });
+
+  /** Staging-only, human-initiated Periculum analytics for a validated NGN statement.
+   * No stored report or eligibility change: independent insights are advisory until mapped and reviewed.
+   * Never send actual customer financial data to staging without consent and bank approval.
+   */
+  app.post('/api/facilities/:id/periculum/staging-analytics', { config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (req, reply) => {
+    requireStaff(req, 'financials.validate');
+    const e = env();
+    if (e.APP_ENV === 'production' || !e.PERICULUM_STAGING_ENABLED) {
+      throw unprocessable('STAGING_DISABLED', 'Periculum staging is not configured for this environment.');
+    }
+    const f = await loadFacility(db, req, parse(z.object({ id: z.string() }), req.params).id);
+    const { statementId } = parse(z.object({ statementId: z.uuid(), syntheticDataConfirmed: z.literal(true) }), req.body);
+    const statement = await maybe<any>(db,
+      "SELECT id, currency, status FROM bank_statement WHERE id=$1 AND customer_id=$2 AND status='VALIDATED'", [statementId, f.customer_id]);
+    if (!statement) throw unprocessable('STATEMENT_NOT_VALIDATED', 'Select a validated statement belonging to this business.');
+    if (statement.currency !== 'NGN') throw unprocessable('CURRENCY_NOT_SUPPORTED', 'This staging connector currently supports NGN statements only.');
+    const rows = await q<any>(db, 'SELECT txn_date, description_norm, debit_minor, credit_minor, uncertain FROM bank_transaction WHERE statement_id=$1 ORDER BY line_no LIMIT 2001', [statementId]);
+    if (!rows.length || rows.length > 2000 || rows.some((x) => x.uncertain || !x.txn_date || (x.debit_minor > 0 && x.credit_minor > 0))) {
+      throw unprocessable('TRANSACTION_DATA_INVALID', 'Validated statement must have 1–2000 dated, unambiguous transactions.');
+    }
+    const transactions = rows.flatMap((x) => {
+      const amountMinor = x.credit_minor > 0 ? x.credit_minor : x.debit_minor;
+      if (amountMinor <= 0) return [];
+      return [{
+        transactionDate: new Date(String(x.txn_date) + 'T00:00:00Z').toISOString(),
+        details: String(x.description_norm ?? 'Transaction').slice(0, 250),
+        amount: amountMinor / 100,
+        type: x.credit_minor > 0 ? 'credit' as const : 'debit' as const,
+      }];
+    });
+    if (!transactions.length) throw unprocessable('NO_TRANSACTIONS', 'No eligible statement transactions found.');
+    try {
+      const result = await stagingClient().analyseBusinessTransactions({ customerId: f.customer_id, transactions });
+      const metrics = safeInsightMetrics(result);
+      await audit(db, actorOf(req), { action: 'PERICULUM_STAGING_ANALYSIS', entityType: 'bank_statement', entityId: statementId, customerId: f.customer_id, facilityId: f.id,
+        metadata: { provider: 'Periculum', mode: 'STAGING', count: transactions.length, metricNames: Object.keys(metrics) } });
+      return ok(reply, { provider: 'Periculum', mode: 'STAGING', status: 'COMPLETED', statementId, transactionCount: transactions.length, metrics,
+        note: 'Advisory staging analytics only. No underwriting decision or credit score has been changed.' });
+    } catch {
+      await audit(db, actorOf(req), { action: 'PERICULUM_STAGING_ANALYSIS', entityType: 'bank_statement', entityId: statementId, customerId: f.customer_id, facilityId: f.id,
+        outcome: 'FAILURE', metadata: { provider: 'Periculum', mode: 'STAGING' } });
+      throw unprocessable('STAGING_PROVIDER_UNAVAILABLE', 'Periculum staging analysis was unavailable or rejected. No credit decision has changed.');
+    }
   });
 
   app.get('/api/facilities/:id/statement-analysis', async (req, reply) => {
