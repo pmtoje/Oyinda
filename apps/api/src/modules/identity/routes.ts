@@ -124,7 +124,7 @@ export async function identityRoutes(app: FastifyInstance) {
     }
     // User-entered contact information must NEVER change the registered OTP destination.
     // The contact confirms possession of bank-held details; dispatch uses only CBA data.
-    const usePhone = body.channel === 'SMS' || isDemoAuthenticator;
+    const usePhone = isDemoAuthenticator;
     const contact = usePhone ? body.contact.replace(/[\s()-]/g, '') : body.contact.toLowerCase();
     const registered = String(usePhone ? cba.registeredPhone : cba.registeredEmail ?? '').trim();
     const expected = usePhone ? registered.replace(/[\s()-]/g, '') : registered.toLowerCase();
@@ -146,7 +146,7 @@ export async function identityRoutes(app: FastifyInstance) {
       const secret = isDemoAuthenticator ? newTotpSecret() : null;
       const otp = isDemoAuthenticator
         ? await issueOtp(c, { purpose: 'ONBOARDING', subjectKey: `${acctKey}:DEMO_AUTHENTICATOR`, channel: 'SMS', destinationMasked: 'DEMO AUTHENTICATOR', ip: req.ip })
-        : await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel);
+        : await sendOnboardingOtp(c, cba, acctKey, req.ip, body.channel === 'EMAIL' ? 'EMAIL' : 'SMS');
       const token = randomToken();
       await q(c, `UPDATE onboarding_journey SET step='ABANDONED' WHERE account_number_hash=$1 AND step NOT IN ('COMPLETED','ABANDONED')`, [acctKey]);
       const j = await one<{ id: string }>(
@@ -162,7 +162,7 @@ export async function identityRoutes(app: FastifyInstance) {
     });
     if (!isDemoAuthenticator) {
       try {
-        await deliverOnboardingOtp(cba, out.otp.code, body.channel);
+        await deliverOnboardingOtp(cba, out.otp.code, body.channel === 'EMAIL' ? 'EMAIL' : 'SMS');
       } catch (error) {
         if (error instanceof IntegrationError && error.system === 'Twilio') {
           throw unprocessable(
@@ -243,7 +243,7 @@ export async function identityRoutes(app: FastifyInstance) {
       }
       return r;
     });
-    if (!res.ok) throw unprocessable(`OTP_${res.reason}`, OTP_MESSAGES[res.reason], { remainingAttempts: res.remaining });
+    if (!res.ok) throw unprocessable(`OTP_${res.reason}`, OTP_MESSAGES[res.reason], { remainingAttempts: 'remaining' in res ? res.remaining : undefined });
     const cba = j.cba_snapshot;
     const existing = await maybe<{ id: string }>(db, 'SELECT id FROM customer WHERE cba_customer_id=$1', [cba.cbaCustomerId]);
     const registered = existing ? await maybe(db, 'SELECT 1 FROM customer_user WHERE customer_id=$1', [existing.id]) : undefined;
