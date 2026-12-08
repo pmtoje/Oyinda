@@ -282,6 +282,13 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
   const [seedfiParty, setSeedfiParty] = useState('');
   const runApplicant = useAction(async () => { await api.post(`/api/facilities/${id}/seedfi-scores`, { partyId: seedfiParty }); await refresh(); });
 
+  const periculumStatus = useFac<any>(id, 'periculum-status', `/api/facilities/${id}/periculum-status`, can('financials.validate'));
+  const periculumResults = useFac<any[]>(id, 'periculum-checks', `/api/facilities/${id}/periculum-checks`, allowed);
+  const runPericulum = useAction(async () => { await api.post(`/api/facilities/${id}/periculum-checks`, {}); await refresh(); });
+  const periculumReady = can('financials.validate') && periculumStatus.data?.consentRecorded &&
+    periculumStatus.data?.stagingConfigured && periculumStatus.data?.eligibleTransactionCount > 0 &&
+    periculumStatus.data?.validatedStatementCount === periculumStatus.data?.statementCount;
+
   const testEnabled = can('bureau.request') && providerStatus.data?.some((s: any) => s.provider === 'SeedFi' && s.syntheticStagingEnabled === true);
   if (!allowed) return null;
   const p = preview.data;
@@ -314,6 +321,24 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
                   <td>{s.reviewedScore ?? '—'}</td><td>{s.overallScore ?? '—'}</td><td>{dateTime(s.requestedAt)}</td></tr>)}</tbody>
               </table></div>}
           </Panel>
+          {can('financials.validate') && <Panel title="Periculum Insights — validated transaction analytics">
+            <p className="small muted">A separate business disclosure permission is required. The request uses only the facility's validated NGN statements and remains disabled until OAuth staging access and bank approval are configured.</p>
+            <div className="row">
+              <Status value={periculumStatus.data?.consentRecorded ? 'COMPLETED' : 'PENDING'} label={periculumStatus.data?.consentRecorded ? 'Consent recorded' : 'Consent required'} />
+              <span className="small muted">{periculumStatus.data?.validatedStatementCount ?? 0} validated of {periculumStatus.data?.statementCount ?? 0} statements · {periculumStatus.data?.eligibleTransactionCount ?? 0} eligible transactions</span>
+            </div>
+            <Button size="sm" variant="primary" disabled={!periculumReady} loading={runPericulum.loading} onClick={() => runPericulum.run()}>
+              Request Periculum analytics (staging)
+            </Button>
+            <ErrorAlert error={runPericulum.error} />
+            {!periculumResults.data?.length ? <p className="small muted">No external Periculum results have been received.</p> :
+              <div className="table-wrap"><table className="data"><thead><tr><th>Status</th><th>Average monthly inflows</th><th>Average monthly outflows</th><th>Transactions</th><th>Date</th></tr></thead>
+                <tbody>{periculumResults.data.map((v:any) => <tr key={v.id}><td><Status value={v.status} /></td>
+                  <td>{v.averageMonthlyCredits === null ? '—' : money(Math.round(v.averageMonthlyCredits * 100))}</td>
+                  <td>{v.averageMonthlyDebits === null ? '—' : money(Math.round(v.averageMonthlyDebits * 100))}</td>
+                  <td>{v.transactionCount}</td><td>{dateTime(v.createdAt)}</td></tr>)}</tbody></table></div>}
+            <p className="xs muted">Periculum results are external advisory analytics, never internal statement analysis or an automatic credit decision.</p>
+          </Panel>}
           <div className="grid cols-3">
             <div className="metric"><div className="label">SeedFi</div><div className="value">{scores.data?.[0]?.reviewedScore ?? "—"}</div><div className="sub">{scores.data?.length ? (scores.data[0].synthetic ? "Latest synthetic test score" : "Latest staging applicant score") : "No SeedFi score recorded"}</div></div>
             <div className="metric"><div className="label">Statement analytics</div><div className="value">{p.periculum?.summary?.monthsCovered ?? '—'}</div><div className="sub">Months analysed internally by Credit360</div></div>
