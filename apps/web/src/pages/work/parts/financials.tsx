@@ -135,7 +135,7 @@ export function StatementsTab({ id }: { id: string }) {
           {Object.keys(periculumResult.metrics ?? {}).length > 0
             ? <ul className="small">{Object.entries(periculumResult.metrics as Record<string, number>).map(([key, value]) => <li key={key}>{humanize(key)}: <strong>{Number(value).toLocaleString('en-NG')}</strong></li>)}</ul>
             : <p className="small">Provider request completed. Its response requires metric mapping confirmation before financial figures can be displayed.</p>}
-        </Alert>
+        </Alert>}
         <Panel flush>
           <QueryState q={list} empty={<Empty title="No bank statements">Upload CSV or XLSX statements from each bank and account. PDF statements need manual capture.</Empty>}>{() => (
             <div className="table-wrap"><table className="data"><thead><tr><th>Bank & account</th><th>Period</th><th>Status</th><th className="num">Transactions</th><th>Issues</th><th /></tr></thead>
