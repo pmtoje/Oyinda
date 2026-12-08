@@ -315,7 +315,7 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
               </table></div>}
           </Panel>
           <div className="grid cols-3">
-            <div className="metric"><div className="label">SeedFi</div><div className="value">Not connected</div><div className="sub">No actual SeedFi score available</div></div>
+            <div className="metric"><div className="label">SeedFi</div><div className="value">{scores.data?.[0]?.reviewedScore ?? "—"}</div><div className="sub">{scores.data?.length ? (scores.data[0].synthetic ? "Latest synthetic test score" : "Latest staging applicant score") : "No SeedFi score recorded"}</div></div>
             <div className="metric"><div className="label">Statement analytics</div><div className="value">{p.periculum?.summary?.monthsCovered ?? '—'}</div><div className="sub">Months analysed internally by Credit360</div></div>
             <div className="metric"><div className="label">Statements validated</div><div className="value">{p.periculum?.validatedStatementCount ?? 0} / {p.periculum?.statementCount ?? 0}</div><div className="sub">Source: Credit360, not Periculum</div></div>
           </div>
