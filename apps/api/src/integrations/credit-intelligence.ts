@@ -3,7 +3,7 @@ import { IntegrationError } from './types.js';
 
 /**
  * Server-only transports for staged SeedFi/Periculum integration.
- * No routes call these clients yet: tenant contracts, consent and response mapping must first be verified.
+ * Production remains disabled until tenant-specific contracts and consent are approved.
  * NEVER pass API keys, tokens, raw BVNs or transaction bodies to logs.
  */
 const httpsEndpoint = (value: string): URL => {
@@ -181,5 +181,55 @@ export function stagingSeedFiClient(source: NodeJS.ProcessEnv = process.env, tra
     apiKey: source.SEEDFI_API_KEY,
     authHeader: 'x-api-key',
     transport,
+  });
+}
+
+/** Published Periculum business transaction analytics payload (major NGN units).
+ * The caller must use validated statements and an independent disclosure consent.
+ */
+export type PericulumTransaction = { transactionDate: string; details: string; amount: number; type: 'debit' | 'credit' };
+export function periculumBusinessPayload(customerId: string, transactions: PericulumTransaction[]) {
+  if (!customerId || !transactions.length || transactions.length > 10000) throw new IntegrationError('Periculum', 'Valid customer and 1-10,000 validated transactions required', false);
+  return { output: { customerId, customerType: 'BUSINESS', transactions: transactions.map((t) => ({
+    transactionDate: z.iso.datetime({ local: true }).parse(t.transactionDate),
+    details: z.string().min(1).max(500).parse(t.details),
+    amount: z.number().positive().finite().parse(t.amount),
+    type: z.enum(['debit', 'credit']).parse(t.type),
+  })) } };
+}
+export type PericulumAnalytics = {
+ provider: 'Periculum'; averageMonthlyCredits: number; averageMonthlyDebits: number;
+ totalCreditTurnover: number | null; totalDebitTurnover: number | null;
+ monthsAnalysed: number | null; reference: string | null; decisionEligible: false;
+};
+export function parsePericulumBusinessAnalytics(raw: unknown): PericulumAnalytics {
+  const data = seedObject(raw);
+  const valid = (n: unknown): number | null => {
+    const v = seedNumber(n);
+    return Number.isFinite(v) && v >= 0 && v <= 1e16 ? v : null;
+  };
+  const credits = valid(data.average_monthly_credits), debits = valid(data.average_monthly_debits);
+  if (credits === null || debits === null) throw new IntegrationError('Periculum', 'Provider analytics response missing expected financial metrics', false);
+  const ref = data.uuid;
+  return {
+    provider: 'Periculum', averageMonthlyCredits: credits, averageMonthlyDebits: debits,
+    totalCreditTurnover: valid(data.total_credit_turnover), totalDebitTurnover: valid(data.total_debit_turnover),
+    monthsAnalysed: Number.isInteger(data.no_transacting_months) && Number(data.no_transacting_months) >= 0 ? Number(data.no_transacting_months) : null,
+    reference: typeof ref === 'string' && /^[a-zA-Z0-9-]{6,80}$/.test(ref) ? ref : null,
+    decisionEligible: false,
+  };
+}
+/** Explicit staging opt-in; a legacy API key is NOT a substitute for OAuth credentials. */
+export function stagingPericulumClient(source: NodeJS.ProcessEnv = process.env, transport?: Transport): PericulumInsightsClient | null {
+  if (source.APP_ENV !== 'staging' || source.PERICULUM_STAGING_APPROVED !== 'true' ||
+      !source.PERICULUM_CLIENT_ID || !source.PERICULUM_CLIENT_SECRET ||
+      !source.PERICULUM_AUTH_URL || !source.PERICULUM_BASE_URL) return null;
+  const auth = httpsEndpoint(source.PERICULUM_AUTH_URL), base = httpsEndpoint(source.PERICULUM_BASE_URL);
+  if (auth.hostname === 'localhost' || base.hostname === 'localhost' ||
+      auth.hostname.endsWith('.local') || base.hostname.endsWith('.local') ||
+      auth.search || base.search || auth.hash || base.hash) throw new Error('Confirmed Periculum HTTPS tenant URLs required');
+  return new PericulumInsightsClient({
+    authUrl: auth.toString(), baseUrl: base.toString(),
+    clientId: source.PERICULUM_CLIENT_ID, clientSecret: source.PERICULUM_CLIENT_SECRET, transport,
   });
 }
