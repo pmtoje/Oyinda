@@ -274,6 +274,10 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
   const { can } = useAuth();
   const allowed = can('bureau.request') || can('financials.validate') || can('risk.assess');
   const preview = useFac<any>(id, 'credit-intelligence-preview', allowed ? `/api/facilities/${id}/credit-intelligence` : '');
+  const providerStatus = useFac<any[]>(id, 'provider-status', allowed ? '/api/credit-intelligence/provider-status' : '');
+  const refresh = useRefresh(id);
+  const runSynthetic = useAction(async () => { await api.post(`/api/facilities/${id}/seedfi-synthetic-check`, {}); await refresh(); });
+  const testEnabled = can('bureau.request') && providerStatus.data?.some((s: any) => s.provider === 'SeedFi' && s.syntheticStagingEnabled === true);
   if (!allowed) return null;
   const p = preview.data;
   return (
@@ -281,6 +285,11 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
       sub="Read-only development preview. A configured key is not proof of a connected provider. No external credit check runs from this panel.">
       <QueryState q={preview}>{() => p && (
         <div className="stack">
+          {testEnabled && <Panel title="SeedFi staging connection test">
+            <p className="small muted">Runs only a vendor-approved synthetic identity configured on the staging server. No applicant data is sent and the result cannot approve financing.</p>
+            <Button size="sm" variant="primary" loading={runSynthetic.loading} onClick={() => runSynthetic.run()}>Run synthetic SeedFi check</Button>
+            <ErrorAlert error={runSynthetic.error} />
+          </Panel>}
           <Alert tone="warn" title="Provider integration not yet activated">
             SeedFi has not assessed this applicant. Credit360's existing statement analytics are not Periculum provider results.
           </Alert>
