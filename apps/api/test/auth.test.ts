@@ -20,7 +20,7 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     expect(r.status).toBe(200);
     const code = await lastOtp(EMAIL);
     expect(JSON.stringify(r.body)).not.toContain(code);
-    expect(r.body.data.otpSentTo).toEqual({ phone: '0803•••••04', email: expect.stringMatching(/^a.*@lagos-health\.demo$/) });
+    expect(r.body.data.otpSentTo).toEqual({ channel: 'EMAIL', phone: null, email: expect.stringMatching(/^a.*@lagos-health\.demo$/) });
     expect(JSON.stringify(r.body)).not.toMatch(/LAGOS HEALTH/i);
     const rows = await q(db(), 'SELECT code_hash FROM otp_challenge ORDER BY created_at DESC LIMIT 1');
     expect(rows[0].code_hash).not.toContain(code);
@@ -43,7 +43,7 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     await rewindOtpThrottle();
     const c = new Client(app);
     await start(c);
-    const right = await customerTotp(EMAIL);
+    const right = await lastOtp(EMAIL);
     const wrong = right === '000000' ? '111111' : '000000';
     const w1 = await c.post('/api/onboarding/verify-otp', { code: wrong });
     expect(w1.status).toBe(422);
@@ -131,7 +131,7 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     expect(known.status).toBe(200);
     expect(known.body.data.method).toMatch(/^TOTP/);
     const challengeId = known.body.data.challengeId;
-    const right = await lastOtp(EMAIL);
+    const right = await customerTotp(EMAIL);
     const wrong = right === '000000' ? '111111' : '000000';
     for (let i = 0; i < 4; i++) expect((await c.post('/api/auth/customer/login/verify', { email: EMAIL, challengeId, code: wrong })).status).toBe(422);
     await rewindOtpThrottle();
