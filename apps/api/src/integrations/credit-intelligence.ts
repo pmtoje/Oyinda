@@ -116,7 +116,7 @@ export type SeedFiScore = {
   decisionEligible: false;
 };
 const seedObject = (x: unknown): Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
-const seedNumber = (x: unknown) => typeof x === 'number' ? x : typeof x === 'string' && /^\\d+(?:\\.\\d+)?$/.test(x) ? Number(x) : NaN;
+const seedNumber = (x: unknown) => typeof x === 'number' ? x : typeof x === 'string' && /^\d+(?:\.\d+)?$/.test(x) ? Number(x) : NaN;
 export function parseSeedFiScore(body: unknown): SeedFiScore {
   const outer = seedObject(body);
   const data = seedObject(outer.data ?? outer);
@@ -133,7 +133,7 @@ export function parseSeedFiScore(body: unknown): SeedFiScore {
   return {
     provider: 'SeedFi', reviewedScore: reviewed, overallScore: overall,
     hasCreditHistory: typeof credit.user_has_credit_history === 'boolean' ? credit.user_has_credit_history : null,
-    validUntil: typeof validity === 'string' && /^\\d{4}-\\d{2}-\\d{2}/.test(validity) ? validity.slice(0, 10) : null,
+    validUntil: typeof validity === 'string' && /^\d{4}-\d{2}-\d{2}/.test(validity) ? validity.slice(0, 10) : null,
     isDummyData: credit.is_dummy_data === true || data.is_dummy_data === true,
     components,
     decisionEligible: false,
@@ -144,9 +144,9 @@ export function seedFiRequestBody(input: SeedFiApplicant) {
     customerId: z.string().trim().min(1).max(100),
     firstName: z.string().trim().min(2).max(60),
     lastName: z.string().trim().min(2).max(60),
-    bvn: z.string().regex(/^\\d{11}$/),
+    bvn: z.string().regex(/^\d{11}$/),
     dateOfBirth: z.iso.date(),
-    phoneNumber: z.string().regex(/^(?:0[789][01]\\d{8}|\\+234[789][01]\\d{8})$/),
+    phoneNumber: z.string().regex(/^(?:0[789][01]\d{8}|\+234[789][01]\d{8})$/),
     gender: z.enum(['male', 'female']),
     loanDurationMonths: z.number().int().positive().max(360).optional(),
   }).parse(input);
@@ -156,7 +156,7 @@ export function seedFiRequestBody(input: SeedFiApplicant) {
     last_name: clean.lastName,
     bvn: clean.bvn,
     date_of_birth: clean.dateOfBirth,
-    phone_number: clean.phoneNumber.replace(/^\\+234/, '0'),
+    phone_number: clean.phoneNumber.replace(/^\+234/, '0'),
     gender: clean.gender,
     ...(clean.loanDurationMonths ? { loan_duration_in_month: clean.loanDurationMonths } : {}),
   };
