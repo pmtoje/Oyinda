@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PericulumInsightsClient, SeedFiSeedScoreClient } from '../src/integrations/credit-intelligence.js';
+import { PericulumInsightsClient, SeedFiSeedScoreClient, periculumBusinessPayload, parsePericulumBusinessAnalytics, stagingPericulumClient } from '../src/integrations/credit-intelligence.js';
 
 describe('credit intelligence provider adapters (offline unit tests)', () => {
   it('refuses non-HTTPS destinations', () => {
@@ -31,4 +31,43 @@ describe('credit intelligence provider adapters (offline unit tests)', () => {
     expect(result).not.toContain('do-not-log-me');
     expect(result).not.toContain('secret provider diagnostic');
   });
+  it('normalises Periculum business transactions and rejects unsafe or empty records', () => {
+    const payload = periculumBusinessPayload('DEMO-CUSTOMER', [{
+      transactionDate: '2026-11-01T00:00:00', details: 'Sample merchant payment',
+      amount: 2345.50, type: 'debit',
+    }]);
+    expect(payload.output.customerType).toBe('BUSINESS');
+    expect(payload.output.transactions[0]?.amount).toBe(2345.50);
+    expect(() => periculumBusinessPayload('DEMO', [])).toThrow();
+    expect(() => periculumBusinessPayload('DEMO', [{
+      transactionDate: '2026-11-01T00:00:00', details: 'Invalid', amount: -200, type: 'credit',
+    }])).toThrow();
+  });
+
+  it('accepts provider financial metrics but refuses unverified responses', () => {
+    const out = parsePericulumBusinessAnalytics({
+      average_monthly_credits: 250000, average_monthly_debits: 110000,
+      total_credit_turnover: 1000000, total_debit_turnover: 440000,
+      no_transacting_months: 4, uuid: 'test-provider-reference',
+    });
+    expect(out.averageMonthlyCredits).toBe(250000);
+    expect(out.monthsAnalysed).toBe(4);
+    expect(out.decisionEligible).toBe(false);
+    expect(() => parsePericulumBusinessAnalytics({ message: 'pending', data: [] })).toThrow(/expected financial metrics/);
+  });
+
+  it('does not activate Periculum with legacy API key alone or production credentials', () => {
+    const config = {
+      APP_ENV: 'staging', PERICULUM_API_KEY: 'legacy-credential',
+      PERICULUM_STAGING_APPROVED: 'true',
+      PERICULUM_BASE_URL: 'https://api.insights-periculum.io',
+      PERICULUM_AUTH_URL: 'https://auth.insights-periculum.io/token',
+    };
+    expect(stagingPericulumClient(config)).toBeNull();
+    expect(stagingPericulumClient({ ...config, APP_ENV: 'production',
+      PERICULUM_CLIENT_ID: 'id', PERICULUM_CLIENT_SECRET: 'secret' })).toBeNull();
+    expect(stagingPericulumClient({ ...config, PERICULUM_CLIENT_ID: 'id',
+      PERICULUM_CLIENT_SECRET: 'secret' })).toBeInstanceOf(PericulumInsightsClient);
+  });
+
 });
