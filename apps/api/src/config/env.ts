@@ -100,24 +100,46 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   // An isolated public demo must never connect to production, even after a deploy-time typo.
   // The ref is required explicitly on the demo service. No fallback to an existing database.
   if (source.DEMO_ISOLATION_REQUIRED === 'true') {
-    const ref = source.DEMO_DATABASE_PROJECT_REF?.trim() ?? '';
-    if (!/^[a-z0-9]{20}$/.test(ref)) {
-      throw new Error('DEMO isolation: DEMO_DATABASE_PROJECT_REF must identify a separate Supabase project');
-    }
-    if (ref === 'buhofufmmhzpkpajxvwr') {
-      throw new Error('DEMO isolation: the existing Credit360 production database must not be used');
-    }
+    const kind = source.DEMO_DATABASE_PROVIDER ?? 'supabase';
     if (env.APP_ENV !== 'staging' || source.SEED_DEMO_DATA !== 'true') {
       throw new Error('DEMO isolation: APP_ENV=staging and SEED_DEMO_DATA=true are required');
     }
     const url = new URL(env.DATABASE_URL);
-    const direct = url.hostname === `db.${ref}.supabase.co`;
-    const pooler = url.hostname.endsWith('.pooler.supabase.com') && url.username === `postgres.${ref}`;
-    if (!direct && !pooler) {
-      throw new Error('DEMO isolation: DATABASE_URL is not connected to the expected staging database');
-    }
-    if (env.SUPABASE_URL && new URL(env.SUPABASE_URL).origin !== `https://${ref}.supabase.co`) {
-      throw new Error('DEMO isolation: SUPABASE_URL does not match the staging database');
+    if (kind === 'render') {
+      // Pin BOTH the host identity and the database/user to the dedicated free Render instance.
+      // A mere hostname suffix such as render.com is not sufficient isolation.
+      const dbId = source.DEMO_RENDER_DATABASE_ID?.trim() ?? '';
+      if (!/^dpg-[a-z0-9-]+$/.test(dbId) || dbId === 'dpg-') {
+        throw new Error('DEMO isolation: DEMO_RENDER_DATABASE_ID is required');
+      }
+      if (url.hostname !== dbId && url.hostname !== `${dbId}.frankfurt-postgres.render.com` &&
+          url.hostname !== `${dbId}.frankfurt-postgres.render.com.`) {
+        throw new Error('DEMO isolation: DATABASE_URL host does not match the dedicated Render Postgres instance');
+      }
+      if (url.pathname !== '/credit360_demo_db' || decodeURIComponent(url.username) !== 'credit360_demo_db_user') {
+        throw new Error('DEMO isolation: Render database name and user must match the demo-only account');
+      }
+      if (env.SUPABASE_URL || env.SUPABASE_SERVICE_ROLE_KEY) {
+        throw new Error('DEMO isolation: production Supabase storage credentials are forbidden');
+      }
+    } else if (kind === 'supabase') {
+      const ref = source.DEMO_DATABASE_PROJECT_REF?.trim() ?? '';
+      if (!/^[a-z0-9]{20}$/.test(ref)) {
+        throw new Error('DEMO isolation: DEMO_DATABASE_PROJECT_REF must identify a separate Supabase project');
+      }
+      if (ref === 'buhofufmmhzpkpajxvwr') {
+        throw new Error('DEMO isolation: the existing Credit360 production database must not be used');
+      }
+      const direct = url.hostname === `db.${ref}.supabase.co`;
+      const pooler = url.hostname.endsWith('.pooler.supabase.com') && url.username === `postgres.${ref}`;
+      if (!direct && !pooler) {
+        throw new Error('DEMO isolation: DATABASE_URL is not connected to the expected staging database');
+      }
+      if (env.SUPABASE_URL && new URL(env.SUPABASE_URL).origin !== `https://${ref}.supabase.co`) {
+        throw new Error('DEMO isolation: SUPABASE_URL does not match the staging database');
+      }
+    } else {
+      throw new Error('DEMO isolation: unsupported database provider');
     }
   }
   if (env.APP_ENV === 'production' && env.DEMO_STAFF_PASSWORD) throw new Error('DEMO_STAFF_PASSWORD must not be set in production');
