@@ -273,8 +273,8 @@ export function EsTab({ id }: { id: string }) {
 function ProviderIntelligencePanel({ id }: { id: string }) {
   const { can } = useAuth();
   const allowed = can('bureau.request') || can('financials.validate') || can('risk.assess');
-  const preview = useFac<any>(id, 'credit-intelligence-preview', allowed ? `/api/facilities/${id}/credit-intelligence` : '');
-  const providerStatus = useFac<any[]>(id, 'provider-status', allowed ? '/api/credit-intelligence/provider-status' : '');
+  const preview = useFac<any>(id, 'credit-intelligence-preview', `/api/facilities/${id}/credit-intelligence`, allowed);
+  const providerStatus = useFac<any[]>(id, 'provider-status', '/api/credit-intelligence/provider-status', allowed);
   const refresh = useRefresh(id);
   const runSynthetic = useAction(async () => { await api.post(`/api/facilities/${id}/seedfi-synthetic-check`, {}); await refresh(); });
   const testEnabled = can('bureau.request') && providerStatus.data?.some((s: any) => s.provider === 'SeedFi' && s.syntheticStagingEnabled === true);
@@ -282,7 +282,7 @@ function ProviderIntelligencePanel({ id }: { id: string }) {
   const p = preview.data;
   return (
     <Section title="SeedFi and Periculum integration readiness"
-      sub="Read-only development preview. A configured key is not proof of a connected provider. No external credit check runs from this panel.">
+      sub="Provider readiness and existing internal analysis. Only the explicitly labelled synthetic staging test can call SeedFi.">
       <QueryState q={preview}>{() => p && (
         <div className="stack">
           {testEnabled && <Panel title="SeedFi staging connection test">
