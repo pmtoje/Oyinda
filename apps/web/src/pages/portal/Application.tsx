@@ -145,7 +145,7 @@ export default function Application() {
               <Button variant="ghost" disabled={goToStep.loading} onClick={() => void goToStep.run('DOCUMENTS')}>← Previous: Documents</Button>
             </div>
           )}
-          {goToStep.error && <ErrorAlert error={goToStep.error} title="Could not save changes before navigating" />}
+          {goToStep.error ? <ErrorAlert error={goToStep.error} title="Could not save changes before navigating" /> : null}
           <p className="muted small">{STEP_HELP[step]}</p>
           {next.error && !(next.error instanceof ApiError && next.error.code === 'STEP_INCOMPLETE') ? <ErrorAlert error={next.error} /> : null}
           {next.error instanceof ApiError && next.error.code === 'STEP_INCOMPLETE' && <Alert tone="danger" title="Some fields in this section need attention." />}
