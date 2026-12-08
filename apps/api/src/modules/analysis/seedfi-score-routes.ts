@@ -41,7 +41,7 @@ export async function seedFiScoreRoutes(app: FastifyInstance) {
     const record = await one<any>(db,
       `INSERT INTO seedfi_score_consent(facility_id,customer_id,party_id,wording_version,phone_enc,gender,given_by,authority_confirmed)
        VALUES($1,$2,$3,'SEEDFI_SCORE_V1',$4,$5,$6,true) RETURNING id,created_at`,
-      [f.id, f.customer_id, party.id, encryptField(body.phoneNumber), body.gender, customer.id]);
+      [f.id, f.customer_id, party.id, encryptField(body.phoneNumber), body.gender, customer.userId]);
     await audit(db, actorOf(req), { action: 'SEEDFI_CONSENT_RECORDED', entityType: 'seedfi_score_consent',
       entityId: record.id, facilityId: f.id, customerId: f.customer_id, metadata: { partyId: party.id, wordingVersion: 'SEEDFI_SCORE_V1' } });
     return ok(reply, { consentId: record.id, recordedAt: record.created_at }, 201);
