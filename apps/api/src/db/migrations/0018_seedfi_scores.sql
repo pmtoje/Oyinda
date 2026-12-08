@@ -41,7 +41,7 @@ ALTER TABLE public.seedfi_score_consent ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.seedfi_score_check ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.seedfi_score_consent, public.seedfi_score_check FROM PUBLIC;
 -- Supabase defines anon/authenticated. Vanilla PostgreSQL in CI does not: revoke only when present.
-DO $
+DO $seedfi$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN
     EXECUTE 'REVOKE ALL ON public.seedfi_score_consent, public.seedfi_score_check FROM anon';
@@ -49,6 +49,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN
     EXECUTE 'REVOKE ALL ON public.seedfi_score_consent, public.seedfi_score_check FROM authenticated';
   END IF;
-END $;
+END;
+$seedfi$;
 CREATE TRIGGER seedfi_score_immutable BEFORE UPDATE OR DELETE ON public.seedfi_score_check
   FOR EACH ROW EXECUTE FUNCTION gz_forbid_mutation();
