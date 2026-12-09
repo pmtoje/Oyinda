@@ -135,12 +135,21 @@ export async function customerClient(a: FastifyInstance, account: string, email:
 }
 
 /** Sign an existing customer user in. */
+/** Test-only: the current authenticator code for a demo customer (pending enrolment secret or enrolled secret). */
+export async function customerTotpCode(email: string): Promise<string> {
+  const rows = await q<{ mfa_secret_enc: string | null; mfa_pending_secret_enc: string | null }>(db(), 'SELECT mfa_secret_enc, mfa_pending_secret_enc FROM customer_user WHERE lower(email)=$1', [email.toLowerCase()]);
+  const enc = rows[0]?.mfa_secret_enc ?? rows[0]?.mfa_pending_secret_enc;
+  if (!enc) throw new Error(`No authenticator secret for ${email}`);
+  await q(db(), 'UPDATE customer_user SET mfa_last_step=NULL WHERE lower(email)=$1', [email.toLowerCase()]);
+  return hotp(decryptField(enc), totpStep());
+}
+
 export async function customerLogin(a: FastifyInstance, email: string, phone: string): Promise<Client> {
   await rewindOtpThrottle();
   const c = new Client(a);
   const s = await c.post('/api/auth/customer/login/start', { email, password: CUSTOMER_PASSWORD });
   if (s.status !== 200) throw new Error(`login start failed for ${email}: ${JSON.stringify(s.body)}`);
-  const r = await c.post('/api/auth/customer/login/verify', { email, challengeId: s.body.data.challengeId, code: await lastOtp(phone) });
+  const r = await c.post('/api/auth/customer/login/verify', { email, challengeId: s.body.data.challengeId, code: s.body.data.method ? await customerTotpCode(email) : await lastOtp(phone) });
   if (r.status !== 200) throw new Error(`login failed for ${email}: ${JSON.stringify(r.body)}`);
   return c;
 }

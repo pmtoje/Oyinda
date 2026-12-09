@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { Client, CUSTOMER_PASSWORD, customerLogin, DEMO_PASSWORD, db, getApp, lastLinkToken, lastOtp, rewindOtpThrottle, staffLogin } from './helpers.js';
+import { Client, CUSTOMER_PASSWORD, customerLogin, DEMO_PASSWORD, db, getApp, lastLinkToken, lastOtp, rewindOtpThrottle, staffLogin, customerTotpCode } from './helpers.js';
 import { q } from '../src/db/pool.js';
 import { verifyAuditChain } from '../src/modules/audit/audit.js';
 
@@ -173,7 +173,7 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     await rewindOtpThrottle();
     const c = new Client(app);
     const s = await c.post('/api/auth/customer/login/start', { email: EMAIL, password: CUSTOMER_PASSWORD });
-    const r = await c.post('/api/auth/customer/login/verify', { email: EMAIL, challengeId: s.body.data.challengeId, code: await lastOtp(PHONE) });
+    const r = await c.post('/api/auth/customer/login/verify', { email: EMAIL, challengeId: s.body.data.challengeId, code: await customerTotpCode(EMAIL) });
     const setCookie = String(r.raw.headers['set-cookie']);
     expect(setCookie).toMatch(/HttpOnly/i);
     expect(setCookie).toMatch(/SameSite=Strict/i);
