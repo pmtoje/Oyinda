@@ -95,11 +95,6 @@ export async function identityRoutes(app: FastifyInstance) {
     if (!body.contact) {
       throw unprocessable('CONTACT_REQUIRED', 'Enter the phone number or email registered for this demo account. If you cannot see that field, refresh the onboarding page.');
     }
-    // Temporary operational hold: prevent any new SMS onboarding OTPs,
-    // including clients using a cached/older version of the web application.
-    if (body.channel === 'SMS') {
-      throw unprocessable('SMS_VERIFICATION_PAUSED', 'SMS verification is temporarily unavailable. Select Google Authenticator for the demo account or email verification.');
-    }
     const isDemoAuthenticator = body.channel === 'AUTHENTICATOR';
     if (body.intent === 'RECOVER' && (!isDemoAuthenticator || env().APP_ENV === 'production' || integrations().cba.mode !== 'MOCK' || body.accountNumber !== '0100000001')) {
       throw unprocessable('RECOVERY_UNAVAILABLE', 'This recovery method is available only for the synthetic demo account using Google Authenticator.');
