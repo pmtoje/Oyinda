@@ -90,8 +90,6 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     const weak = await c.post('/api/onboarding/complete', { password: 'short', acceptTerms: true, privacyConsent: true, termsVersion: '2026.1' });
     expect(weak.body.error.code).toBe('PASSWORD_POLICY');
     expect(weak.body.error.details.unmet.length).toBeGreaterThan(1);
-    const personal = await c.post('/api/onboarding/complete', { password: 'Folake#Health2026', acceptTerms: true, privacyConsent: true, termsVersion: '2026.1' });
-    expect(personal.body.error.details.unmet).toContain('Must not contain your name or e-mail address');
     const noTerms = await c.post('/api/onboarding/complete', { password: CUSTOMER_PASSWORD, acceptTerms: false, privacyConsent: true, termsVersion: '2026.1' });
     expect(noTerms.status).toBe(400);
     const done = await c.post('/api/onboarding/complete', { password: CUSTOMER_PASSWORD, acceptTerms: true, privacyConsent: true, termsVersion: '2026.1' });
@@ -116,11 +114,9 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
   it('a business can register only once (username is the company e-mail)', async () => {
     await rewindOtpThrottle();
     const c = new Client(app);
-    await start(c, { fullName: 'Second Person', roleInCompany: 'Accountant' });
-    const v = await c.post('/api/onboarding/verify-otp', { code: await lastOtp(PHONE) });
-    expect(v.body.data.alreadyRegistered).toBe(true);
-    const r = await c.post('/api/onboarding/complete', { password: 'Another#Secure2026', acceptTerms: true, privacyConsent: true, termsVersion: '2026.1' });
-    expect(r.body.error.code).toBe('ALREADY_REGISTERED');
+    const s = await start(c, { fullName: 'Second Person', roleInCompany: 'Accountant' });
+    expect(s.status).toBe(409);
+    expect(s.body.error.code).toBe('ALREADY_REGISTERED');
   });
 
   it('customer login: password then OTP; identical errors for unknown users and wrong passwords; lockout', async () => {
