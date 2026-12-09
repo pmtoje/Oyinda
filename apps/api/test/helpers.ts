@@ -96,9 +96,9 @@ export async function lastLinkToken(email: string): Promise<string> {
  */
 export async function onboardCustomer(a: FastifyInstance, accountNumber: string, email: string, phone: string): Promise<Client> {
   const c = new Client(a);
-  const s = await c.post('/api/onboarding/start', { accountNumber, fullName: 'Demo Treasurer', roleInCompany: 'Group Treasurer' });
+  const s = await c.post('/api/onboarding/start', { accountNumber, fullName: 'Demo Treasurer', roleInCompany: 'Group Treasurer', channel: 'EMAIL', contact: email });
   if (s.status !== 200) throw new Error(`onboarding start failed: ${JSON.stringify(s.body)}`);
-  const v = await c.post('/api/onboarding/verify-otp', { code: await lastOtp(phone) });
+  const v = await c.post('/api/onboarding/verify-otp', { code: await lastOtp(email) });
   if (v.status !== 200) throw new Error(`onboarding verify failed: ${JSON.stringify(v.body)}`);
   if (v.body.data.username !== email) throw new Error(`expected username ${email}, got ${v.body.data.username}`);
   const done = await c.post('/api/onboarding/complete', { password: CUSTOMER_PASSWORD, acceptTerms: true, privacyConsent: true, termsVersion: v.body.data.terms.version });

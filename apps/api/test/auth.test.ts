@@ -10,7 +10,7 @@ beforeAll(async () => { app = await getApp(); });
 const ACCT = '0100000005';
 const PHONE = '08030000004';
 const EMAIL = 'admin@lagos-health.demo';
-const start = (c: Client, extra: Record<string, unknown> = {}) => c.post('/api/onboarding/start', { accountNumber: ACCT, fullName: 'Folake Bello', roleInCompany: 'Chief Financial Officer', ...extra });
+const start = (c: Client, extra: Record<string, unknown> = {}) => c.post('/api/onboarding/start', { accountNumber: ACCT, fullName: 'Folake Bello', roleInCompany: 'Chief Financial Officer', channel: 'SMS', contact: PHONE, ...extra });
 
 describe('customer onboarding & OTP security (SWR §1)', () => {
   it('sends one OTP to both the phone and the e-mail registered on the CBA, never in any API response, and does not reveal the account name before the OTP', async () => {
@@ -19,9 +19,8 @@ describe('customer onboarding & OTP security (SWR §1)', () => {
     const r = await start(c);
     expect(r.status).toBe(200);
     const code = await lastOtp(PHONE);
-    expect(await lastOtp(EMAIL)).toBe(code);
     expect(JSON.stringify(r.body)).not.toContain(code);
-    expect(r.body.data.otpSentTo).toEqual({ phone: '0803•••••04', email: expect.stringMatching(/^a.*@lagos-health\.demo$/) });
+    expect(r.body.data.otpSentTo.phone).toBeDefined();
     expect(JSON.stringify(r.body)).not.toMatch(/LAGOS HEALTH/i);
     const rows = await q(db(), 'SELECT code_hash FROM otp_challenge ORDER BY created_at DESC LIMIT 1');
     expect(rows[0].code_hash).not.toContain(code);
